@@ -3,6 +3,400 @@
 **Senior Azure Data Engineer — Interview Notes**  
 **Status:** Completed · **Quiz score:** 9.5/10
 
+
+# PySpark Join Strategies — Interview and Production Guide
+
+## 1. Join types versus join strategies
+
+A join **type** determines which rows are returned (inner, left outer, right outer, full outer, left semi, left anti, cross). A join **strategy** determines how Spark executes the operation physically.
+
+| Strategy | Join condition | Join shuffle usually needed? | Sort needed? | Typical use |
+|---|---|---|---|---|
+| Broadcast Hash Join (BHJ) | Equality | No | No | Large fact table, small dimension |
+| Shuffled Hash Join (SHJ) | Equality | Yes | No | Build-side partitions fit in memory |
+| Sort Merge Join (SMJ) | Equality on sortable keys | Yes | Yes | Large tables |
+| Broadcast Nested Loop Join (BNLJ) | Arbitrary | No key shuffle | No | Small table, non-equality condition |
+| Cartesian Product / Shuffle-and-Replicate NL | Inner-like, arbitrary | Partition pairing and replication | No | Cross joins, non-equality joins |
+
+Existing partitioning and ordering can eliminate exchanges or sorts. Upstream operations can still require shuffles even when the join itself does not.
+
+## 2. Broadcast Hash Join (BHJ)
+
+Example: transactions = 100 GiB; customers = 5 MiB.
+
+```text
+                  Customers (5 MiB)
+                          |
+                       Broadcast
+                /         |         \
+          Executor 1  Executor 2  Executor 3
+          Hash table  Hash table  Hash table
+               +           +           +
+          Fact data   Fact data   Fact data
+               |           |           |
+            Local join  Local join  Local join
+```
+
+Execution:
+
+1. Spark prepares a hashed relation from the build-side table.
+2. The relation is broadcast to participating executors.
+3. Each streamed-side task probes the local broadcast relation for matches.
+4. Matching rows are emitted according to the join type.
+
+```python
+from pyspark.sql import functions as F
+
+result = transactions.join(F.broadcast(customers), "customer_id", "inner")
+result.explain("formatted")
+```
+
+Expected operators: `BroadcastHashJoin`, `BroadcastExchange`.
+
+Advantages: avoids repartitioning the large side by join key; no join sorting; often excellent for fact-to-dimension joins. Risks: broadcast preparation and transfer cost, driver/executor memory pressure, timeout, inaccurate table statistics, duplicate-key output explosion.
+
+Apache Spark 3.5 defaults to a 10 MiB automatic broadcast threshold. This is an estimate-based planning threshold, not a memory safety guarantee. An explicit hint can exceed the threshold but cannot override unsupported join semantics or runtime limitations.
+
+```python
+spark.conf.set("spark.sql.autoBroadcastJoinThreshold", 100 * 1024 * 1024)
+# Disable automatic static broadcast selection:
+# spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+```
+
+For a left outer or left semi/anti BHJ, the right side is the build side; for a right outer BHJ, the left side is the build side. Inner joins can build either side. Full outer joins are not supported by BHJ.
+
+## 3. Shuffled Hash Join (SHJ)
+
+Example: transactions = 100 GiB; customers = 2 GiB; 200 shuffle partitions.
+
+```text
+Transactions                     Customers
+     |                               |
+Hash shuffle by ID             Hash shuffle by ID
+     |                               |
+   P0  P1 ... P199               P0  P1 ... P199
+    |                            |
+    +------ Matching pair -------+
+                 |
+      Build local customer hash table
+                 |
+      Probe with transaction records
+```
+
+With uniform byte distribution, the average partition sizes are approximately 512 MiB and 10.24 MiB respectively. Actual sizes and in-memory hash table sizes may be very different.
+
+```python
+result = transactions.join(customers.hint("SHUFFLE_HASH"), "customer_id", "inner")
+result.explain("formatted")
+```
+
+Expected operators: `ShuffledHashJoin`, usually `Exchange hashpartitioning` on both inputs.
+
+Execution: hash-partition both inputs by the join key, build a hash table from one partition of each corresponding pair, and probe it with rows from the other partition. No key sorting is required.
+
+Advantages: no sorting; only local build-side partitions need hash tables. Risks: network and disk shuffle costs; large or skewed build partitions can exhaust memory. A small average partition size does not guarantee a safe maximum partition size.
+
+## 4. Sort Merge Join (SMJ)
+
+Example: transactions = 500 GiB; account history = 300 GiB.
+
+```text
+Transactions                 Account history
+     |                             |
+Hash shuffle by ID          Hash shuffle by ID
+     |                             |
+Sort within partitions      Sort within partitions
+     |                             |
+ [1, 3, 5, 8]                  [1, 2, 5, 9]
+     +------------ Merge ----------+
+                     |
+                 Matches 1, 5
+```
+
+```python
+result = transactions.hint("MERGE").join(account_history, "account_id", "inner")
+result.explain("formatted")
+```
+
+Expected operators: `SortMergeJoin`, usually `Exchange` and `Sort`.
+
+The three steps are shuffle, sort and merge. Corresponding sorted partitions are traversed to match keys, including all matching duplicate-key combinations. The sort and matching operations can spill to disk as needed; this does not mean memory is unlimited or that large duplicate groups are free.
+
+Advantages: robust for large equi-joins; supports full outer equi-joins; no hash table for the entire build partition. Risks: shuffle, sorting, spill and skewed keys.
+
+## 5. Broadcast Nested Loop Join (BNLJ)
+
+Example: match employees to salary grades using a range predicate.
+
+| Employee | Salary |
+|---|---:|
+| A | 45000 |
+| B | 75000 |
+| C | 110000 |
+
+| Grade | Minimum | Maximum |
+|---|---:|---:|
+| Junior | 0 | 49999 |
+| Mid | 50000 | 99999 |
+| Senior | 100000 | 150000 |
+
+```python
+result = employees.join(
+    F.broadcast(grades),
+    (employees.salary >= grades.min_salary) &
+    (employees.salary <= grades.max_salary),
+    "inner"
+)
+```
+
+Expected operator: `BroadcastNestedLoopJoin`.
+
+Each streamed row is evaluated against broadcast-side rows. For a general inner non-equi join, N rows and M broadcast rows may require N × M comparisons. One million employees and 100 grades means up to 100 million comparisons. Some join types can short-circuit.
+
+A join with both an equality condition and an additional range condition may still use a hash or sort merge join on the equality keys, with the range condition applied as a residual predicate.
+
+## 6. Cartesian Product / Shuffle-and-Replicate Nested Loop Join
+
+When an inner-like join lacks usable equality keys and broadcasting is unsuitable, Spark may choose `CartesianProduct`.
+
+```text
+           B0       B1       B2
+A0       A0×B0    A0×B1    A0×B2
+A1       A1×B0    A1×B1    A1×B2
+A2       A2×B0    A2×B1    A2×B2
+```
+
+Three partitions on each side produce nine partition pairs. This is not necessarily a conventional hash shuffle: partition pairs are evaluated and input partitions may be read repeatedly.
+
+```python
+result = df1.hint("SHUFFLE_REPLICATE_NL").join(
+    df2, df1.amount > df2.threshold, "inner"
+)
+
+cross = df1.crossJoin(df2)
+```
+
+A cross join may instead use BNLJ if one side can be broadcast. A Cartesian join of 1 million rows with 10,000 rows can produce 10 billion rows. A non-equality filter may reduce the output but not necessarily the comparison cost.
+
+## 7. How Catalyst selects a strategy
+
+Simplified decision tree (not a complete reproduction of Catalyst):
+
+```text
+Usable equality keys?
+├── Yes
+│   ├── Suitable broadcast side and supported join type → BHJ
+│   ├── Local hash build feasible and preferred → SHJ
+│   ├── Sortable keys and supported join type → SMJ
+│   └── Other eligible strategy / fallback
+└── No
+    ├── Suitable broadcast side → BNLJ
+    ├── Inner-like join → Cartesian product candidate
+    └── Other join types → BNLJ fallback where necessary
+```
+
+Selection depends on join type, key data types, estimated statistics, hints, existing partitioning, configuration and runtime AQE statistics. Spark may fall back to a nested-loop strategy even when automatic broadcast thresholds are exceeded.
+
+## 8. Important configuration settings
+
+Apache Spark 3.5.6 defaults (managed platforms may override these):
+
+| Configuration | Default |
+|---|---|
+| `spark.sql.autoBroadcastJoinThreshold` | 10 MiB |
+| `spark.sql.shuffle.partitions` | 200 |
+| `spark.sql.join.preferSortMergeJoin` | true |
+| `spark.sql.broadcastTimeout` | 300 seconds |
+| `spark.sql.adaptive.enabled` | true |
+| `spark.sql.adaptive.skewJoin.enabled` | true |
+| `spark.sql.adaptive.skewJoin.skewedPartitionFactor` | 5 |
+| `spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes` | 256 MiB |
+| `spark.sql.adaptive.advisoryPartitionSizeInBytes` | 64 MiB |
+| `spark.sql.adaptive.maxShuffledHashJoinLocalMapThreshold` | 0 bytes |
+
+The 256 MiB skew threshold is not a universal maximum partition size. AQE typically identifies skew when a partition exceeds both the configured absolute threshold and the median partition size multiplied by the configured factor.
+
+## 9. Adaptive Query Execution (AQE)
+
+```python
+active_customers = customers.filter("status = 'ACTIVE'")
+result = transactions.join(active_customers, "customer_id")
+```
+
+```text
+Initial estimate: 5 GiB → SortMergeJoin
+                        |
+                 Runtime statistics
+                        |
+Actual build side: 5 MiB → possible BroadcastHashJoin
+```
+
+AQE can convert eligible SMJ plans into BHJ or SHJ, coalesce post-shuffle partitions, and split qualifying skewed join partitions while replicating corresponding data where needed. Some shuffle work may already have occurred before a strategy conversion.
+
+## 10. Join strategies and skew
+
+Suppose customer A accounts for 70 million transactions and all other customers account for 30 million combined.
+
+| Strategy | Effect on skew |
+|---|---|
+| BHJ | Avoids introducing a large-side join-key shuffle |
+| SHJ | Hot keys can overload individual partitions and hash tables |
+| SMJ | Hot keys can overload individual shuffle partitions |
+| BNLJ | Avoids key shuffle, but may require many comparisons |
+| Cartesian | Can amplify workload and output dramatically |
+
+BHJ does not fix pre-existing physical input skew. It also cannot eliminate the legitimate output size of a many-to-many join. For one key with N left rows and M right rows, an inner equality join returns N × M matching rows.
+
+Possible remedies: broadcast a genuinely small dimension, AQE skew join optimization, selective salting with correct matching-side replication, pre-aggregation where semantically valid, or redesigning the query. Ordinary round-robin repartitioning before a shuffle join does not permanently fix hot-key skew.
+
+## 11. Reading physical plans
+
+```python
+result.explain("formatted")
+result.explain("cost")
+```
+
+| Operator | Meaning |
+|---|---|
+| `BroadcastHashJoin` | Broadcast hash join |
+| `ShuffledHashJoin` | Shuffled hash join |
+| `SortMergeJoin` | Sort merge join |
+| `BroadcastNestedLoopJoin` | Broadcast nested loop join |
+| `CartesianProduct` | Cartesian partition pairing |
+| `Exchange` | Redistribution, such as a hash shuffle |
+| `BroadcastExchange` | Broadcast preparation |
+| `Sort` | Sorting within partitions |
+| `AdaptiveSparkPlan` | AQE-managed plan |
+
+Illustrative plan:
+
+```text
+SortMergeJoin [customer_id], [customer_id], Inner
+:- Sort [customer_id ASC]
+:  +- Exchange hashpartitioning(customer_id, 200)
+:     +- Scan Transactions
++- Sort [customer_id ASC]
+   +- Exchange hashpartitioning(customer_id, 200)
+      +- Scan Customers
+```
+
+Inspect the executed query in Spark UI to see the final adaptive plan. An explain before execution may show only the initial plan. A `count()` action can prune columns and execute a different plan from a production write, so use a representative action for performance comparisons.
+
+## 12. Join hints
+
+```python
+df.hint("BROADCAST")
+df.hint("MERGE")
+df.hint("SHUFFLE_HASH")
+df.hint("SHUFFLE_REPLICATE_NL")
+```
+
+Priority when conflicting strategy hints are supplied:
+
+```text
+BROADCAST > MERGE > SHUFFLE_HASH > SHUFFLE_REPLICATE_NL
+```
+
+Hints are not unconditional guarantees. Spark can reject unsupported strategies. Inspect the plan rather than assuming the hint worked.
+
+## 13. Interview scenarios
+
+| Left table | Right table | Condition | Candidate strategy |
+|---|---|---|---|
+| 100 GiB | 5 MiB | Equality | BHJ |
+| 100 GiB | 2 GiB | Equality | SHJ or SMJ |
+| 500 GiB | 300 GiB | Equality | SMJ |
+| 1 TiB | 5 MiB | Skewed equality key | BHJ |
+| 100 GiB | 5 MiB | Range | BNLJ |
+| 100 GiB | 100 GiB | Non-equality | Query redesign; Cartesian candidate |
+| 100 GiB | 100 GiB | Full outer equality | SMJ or SHJ |
+
+These are illustrative candidates, not guaranteed physical plans.
+
+### Common interview questions
+
+**Why is BHJ generally fast?** It avoids the key-based shuffle of the large side and uses hash lookups instead of sorting.
+
+**Why not broadcast every table?** Broadcast preparation and replicated hash relations require driver and executor resources; excessive broadcasts can fail or slow execution.
+
+**What is the difference between BHJ and SHJ?** BHJ broadcasts an entire build relation; SHJ builds a local hash table for each matching partition pair after repartitioning.
+
+**Why is SMJ suitable for large tables?** It uses sorted partition streams instead of requiring an entire partition-sized hash table, and sorting can spill.
+
+**Does increasing shuffle partitions fix one hot key?** No. All rows with the same unsalted key normally hash to one partition; AQE splitting or other techniques are needed.
+
+**Can a non-equi join use BHJ?** A purely non-equality join cannot use normal equi-key BHJ. A join combining equality keys with additional inequalities may use BHJ on its equality keys.
+
+**Can AQE change a join strategy?** Yes, eligible SMJ plans may become BHJ or SHJ based on runtime statistics.
+
+## 14. Reproducible practice exercise
+
+Run in a disposable Spark session. This example is designed to demonstrate operators, not realistic performance.
+
+```python
+from pyspark.sql import SparkSession, functions as F
+
+spark = SparkSession.builder.appName("JoinStrategiesLab").getOrCreate()
+spark.conf.set("spark.sql.shuffle.partitions", 8)
+spark.conf.set("spark.sql.adaptive.enabled", "false")
+spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)
+
+fact = spark.range(100_000).select(
+    F.col("id").alias("transaction_id"),
+    (F.col("id") % 1000).alias("customer_id")
+)
+dim = spark.range(1000).select(F.col("id").alias("customer_id"))
+
+plans = {
+    "BHJ": fact.join(F.broadcast(dim), "customer_id"),
+    "SHJ": fact.join(dim.hint("SHUFFLE_HASH"), "customer_id"),
+    "SMJ": fact.hint("MERGE").join(dim, "customer_id"),
+    "BNLJ": fact.limit(100).join(
+        F.broadcast(dim), fact.customer_id > dim.customer_id
+    ),
+    "Cartesian": fact.limit(100).hint("SHUFFLE_REPLICATE_NL").crossJoin(dim)
+}
+
+for name, query in plans.items():
+    print(f"\n--- {name} ---")
+    query.explain("formatted")
+```
+
+Inspect the physical operators, then re-enable AQE and compare plans. The examples have not been runtime-tested; exact plans vary with Spark versions and optimizer settings.
+
+## 15. Production troubleshooting — top 1% approach
+
+1. Confirm join semantics, cardinality and equality keys.
+2. Filter early and project only necessary columns.
+3. Inspect table statistics and frequent keys, including null-safe equality behavior.
+4. Estimate output cardinality before joining large duplicate-key datasets.
+5. Evaluate broadcast memory requirements and per-partition build sizes.
+6. Use AQE and examine the final plan in Spark UI.
+7. Compare maximum versus median task duration, shuffle reads, spill and peak execution memory.
+8. Address skew with the least expensive semantically correct solution.
+9. Benchmark representative workloads, including actual output writes.
+10. Validate row counts and correctness before deploying changes.
+
+**Devil's advocate:** A forced broadcast is not always faster; a well-partitioned SMJ can be more reliable for large data. Hints may hide bad statistics or introduce memory failures. Optimize based on measured execution, not table size alone.
+
+## 16. Memory trick
+
+- BHJ: Broadcast → Hash → Lookup.
+- SHJ: Shuffle → Hash → Lookup.
+- SMJ: Shuffle → Sort → Merge.
+- BNLJ: Broadcast → Compare pairs.
+- Cartesian: Pair partitions → Compare pairs.
+
+## References
+
+- [Apache Spark 3.5.6 SQL Performance Tuning](https://spark.apache.org/docs/3.5.6/sql-performance-tuning.html)
+- [Apache Spark 3.5.6 Configuration](https://spark.apache.org/docs/3.5.6/configuration.html)
+- [Apache Spark 3.5.6 SQL Hints](https://spark.apache.org/docs/3.5.6/sql-ref-syntax-qry-select-hints.html)
+- [Apache Spark 3.5.6 Catalyst join selection source](https://github.com/apache/spark/blob/v3.5.6/sql/core/src/main/scala/org/apache/spark/sql/execution/SparkStrategies.scala)
+
+Scope: Apache Spark 3.5.6. Examples are illustrative, not runtime-verified benchmarks. References are provided for further verification.
+
+
 ## 1. Why distributed joins are expensive
 
 Matching keys may initially reside on different executors. Spark must either move a small join side to where the large side is processed, or redistribute data so matching keys are colocated. The strategy affects network traffic, sorting, memory use, shuffle spill, and runtime.
