@@ -6,6 +6,270 @@
 
 # PySpark Join Strategies — Interview and Production Guide
 
+# PySpark: Hashing, Shuffling and Hash Shuffling
+
+A simple-English reference for Data Engineer interviews and Spark troubleshooting.
+
+## 1. Hashing — calculate a destination
+
+Hashing converts a value into a number using a mathematical function. The same input, data type and hash function produce the same hash value. Different inputs can produce the same hash value or destination partition.
+
+Imagine three partitions and these illustrative hash values:
+
+| Customer ID | Hash | Remainder after dividing by 3 | Destination |
+|---|---:|---:|---|
+| A | 125 | 2 | P2 |
+| B | 246 | 0 | P0 |
+| C | 369 | 0 | P0 |
+| D | 482 | 2 | P2 |
+| E | 515 | 2 | P2 |
+| A | 125 | 2 | P2 |
+
+Conceptually, Spark SQL calculates `partition_id = pmod(hash(key), number_of_partitions)` for hash partitioning. Positive modulo keeps the partition ID nonnegative even when the hash is negative. The sample hash numbers above are invented for teaching; they are not Spark's actual hash outputs.
+
+Hashing alone does not move any records.
+
+## 2. Shuffling — move records
+
+Shuffling redistributes records across partitions, possibly across executors and machines. Spark writes shuffle output on the producing side, and downstream tasks fetch the blocks intended for their partitions.
+
+```text
+Before shuffle             One possible distribution after shuffle
+P0: A B C                  P0: A C B
+P1: B A D       --->       P1: D A C
+P2: C D A                  P2: B A D
+```
+
+```python
+df_balanced = df.repartition(3)
+```
+
+For a DataFrame, `repartition(3)` without partitioning columns uses round-robin partitioning. It approximately balances row counts, not necessarily bytes or processing cost.
+
+Shuffle costs can include network transfer, serialization, CPU usage, memory pressure, and disk I/O. Local shuffle reads need not cross the network.
+
+## 3. Hash shuffling by ID — calculate and move
+
+```python
+df_by_customer = df.repartition(3, "customer_id")
+```
+
+Spark computes a destination partition from each customer ID, then redistributes rows to those destinations.
+
+```text
+Before                      After (illustrative destinations)
+P0: A B C                   P0: A A A
+P1: B A D       --->        P1: B B D D
+P2: C D A                   P2: C C
+```
+
+All records for a given ID go to the same output partition. Different IDs can share a partition. Some partitions may be empty. Hash partitioning does not sort rows or guarantee balanced partition sizes.
+
+The example preserves all nine input rows. Its partition assignments are illustrative and independent of the example hash values in section 1.
+
+## 4. Why hash shuffle helps joins
+
+Transactions:
+
+| customer_id | amount |
+|---|---:|
+| A | 100 |
+| B | 200 |
+| C | 300 |
+| A | 400 |
+
+Customers:
+
+| customer_id | name |
+|---|---|
+| A | Ravi |
+| B | Ram |
+| C | Krishna |
+
+```python
+result = transactions.join(customers, "customer_id", "inner")
+```
+
+If Spark chooses a shuffle-based join and the inputs are not already suitably partitioned, it redistributes both inputs using compatible partitioning on the join key.
+
+```text
+Transactions                  Customers
+       |                          |
+       +--- Hash shuffle by ID ---+
+                   |
+   +---------------+---------------+
+   |               |               |
+Partition 0     Partition 1     Partition 2
+A: 100, 400     B: 200          C: 300
+A: Ravi         B: Ram          C: Krishna
+   |               |               |
+Local join      Local join      Local join
+```
+
+The partition IDs above are illustrative. Matching keys from both inputs reach corresponding partition pairs, so each join task can work independently. A partition pair is a logical unit of work, not a permanently assigned executor.
+
+Output:
+
+| customer_id | amount | name |
+|---|---:|---|
+| A | 100 | Ravi |
+| A | 400 | Ravi |
+| B | 200 | Ram |
+| C | 300 | Krishna |
+
+## 5. How hash shuffling creates skew
+
+Suppose 10 million transactions have this distribution:
+
+| Customer | Rows |
+|---|---:|
+| A | 8,000,000 |
+| B | 1,000,000 |
+| C | 1,000,000 |
+
+Possible distribution after hash partitioning:
+
+```text
+P0  A  ################  8 million
+P1  B  ##                1 million
+P2  C  ##                1 million
+```
+
+All eight million A records land in one hash partition. Other keys could share that partition too. Increasing the number of partitions alone cannot split A across multiple partitions when partitioning by customer_id only.
+
+This can create a 20 GB shuffle partition even if most other partitions are small. The hash function may be working correctly; the hot key is the source of the imbalance.
+
+Potential fixes depend on the operation:
+
+- Broadcast hash join when a suitable build side is small enough; avoids the large-side key shuffle.
+- AQE skew-join optimization for eligible shuffle joins.
+- Salting a hot key, with corresponding changes to both join inputs to preserve correctness.
+- Round-robin repartitioning for independent downstream work that does not require grouping by the same key.
+
+## 6. Hashing versus shuffling versus sorting
+
+| Concept | Meaning |
+|---|---|
+| Hashing | Convert a value into a hash number |
+| Shuffling | Redistribute data across partitions |
+| Hash shuffling | Redistribute according to the hash of a key |
+| Sorting | Arrange records in order |
+| Round-robin repartition | Distribute rows approximately evenly |
+| Hash repartition | Place matching keys in the same partition |
+
+## 7. Real-life analogy
+
+Imagine a postal delivery company:
+
+- Hashing: calculate the destination warehouse from the postal code.
+- Shuffling: trucks transport packages to the warehouses.
+- Hash shuffling: send packages according to their calculated destination.
+- Sorting: arrange packages inside each warehouse.
+- Skew: one warehouse receives 80% of all packages.
+- Salting: split an overloaded delivery zone into smaller subzones.
+
+## 8. Connection to join strategies
+
+| Join strategy | Main operations |
+|---|---|
+| Broadcast Hash Join | Broadcast build-side hash relation, then look up matches |
+| Shuffle Hash Join | Hash shuffle, build local hash table, look up matches |
+| Sort Merge Join | Hash shuffle, sort each partition, merge matching keys |
+| Broadcast Nested Loop Join | Broadcast one side, evaluate record pairs |
+| Cartesian Product | Pair input partitions, evaluate record pairs |
+
+Existing compatible partitioning or ordering may eliminate some shuffle or sort steps. AQE may also change an eligible strategy during execution.
+
+**Important distinction:** hashing to choose a partition is different from hashing to build a lookup table. The former decides where a row goes; the latter helps find matching rows efficiently within a join task.
+
+## 9. PySpark practice lab
+
+Run in an existing Spark session:
+
+```python
+from pyspark.sql import functions as F
+
+transactions = spark.createDataFrame([
+    ("A", 100), ("B", 200), ("C", 300), ("A", 400),
+    ("A", 500), ("B", 600), ("D", 700), ("C", 800),
+    ("D", 900)
+], ["customer_id", "amount"])
+
+customers = spark.createDataFrame([
+    ("A", "Ravi"), ("B", "Ram"), ("C", "Krishna"), ("D", "Priya")
+], ["customer_id", "name"])
+
+# Inspect hash values and their calculated destinations.
+transactions.select(
+    "customer_id", "amount",
+    F.hash("customer_id").alias("hash_value"),
+    F.pmod(F.hash("customer_id"), F.lit(3)).alias("expected_partition")
+).show()
+
+# Compare round-robin and hash partitioning.
+for label, data in [
+    ("Round robin", transactions.repartition(3)),
+    ("Hash", transactions.repartition(3, "customer_id"))
+]:
+    print(label)
+    data.select(
+        F.spark_partition_id().alias("pid"), "customer_id", "amount"
+    ).orderBy("pid", "customer_id").show()
+    data.explain("formatted")
+
+# Inspect partition sizes by row count.
+transactions.repartition(3, "customer_id").groupBy(
+    F.spark_partition_id().alias("pid")
+).count().orderBy("pid").show()
+
+# Compare join plans.
+transactions.hint("MERGE").join(customers, "customer_id").explain("formatted")
+transactions.join(F.broadcast(customers), "customer_id").explain("formatted")
+```
+
+Look for `Exchange RoundRobinPartitioning`, `Exchange hashpartitioning`, `SortMergeJoin`, `BroadcastExchange`, and `BroadcastHashJoin`. Exact output varies with Spark version, settings, optimizer decisions and AQE. A partition ID is not an executor ID.
+
+## 10. Interview questions
+
+**Is hashing the same as shuffling?** No. Hashing calculates a number; shuffling redistributes records.
+
+**Why does Spark hash shuffle before some joins?** To co-locate matching keys from both inputs in corresponding partitions.
+
+**Does hash partitioning guarantee balanced data?** No. Hot keys, hash collisions and variable row sizes can create imbalance.
+
+**Does a broadcast hash join use hashing?** Yes, for hash-table lookup. It generally avoids a key-based shuffle of the streamed side for the join itself.
+
+**Does increasing partitions fix hot-key skew?** No, not when partitioning by that same key alone.
+
+**Is sorting required after every hash shuffle?** No. Shuffle Hash Join does not require sorting; Sort Merge Join requires compatible ordering.
+
+## 11. Production troubleshooting — top 1% approach
+
+1. Inspect `df.explain("formatted")` and find the Exchange operators.
+2. In Spark UI, compare maximum and median task durations, shuffle read/write sizes, and spill.
+3. Check row distribution and key frequency; remember that row count is not byte size.
+4. Identify whether the imbalance originated in input data, a transformation, or a join shuffle.
+5. Choose the smallest effective intervention: broadcast, AQE, salting, repartitioning, or source redesign.
+6. Benchmark against the original job and verify output correctness.
+
+**Devil's advocate:** A shuffle may be essential for correctness, and adding an extra repartition can make a job slower. A broadcast join can avoid a shuffle but cannot eliminate existing input skew or excessive many-to-many join output. Always diagnose the actual bottleneck.
+
+## Quick memory aid
+
+- **Hashing = Calculate**
+- **Shuffling = Move**
+- **Hash shuffling = Calculate + Move**
+- **Sorting = Arrange**
+
+## References and scope
+
+- [PySpark DataFrame.repartition](https://spark.apache.org/docs/3.5.6/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrame.repartition.html)
+- [Spark SQL performance tuning](https://spark.apache.org/docs/3.5.6/sql-performance-tuning.html)
+- [Spark RDD programming guide — shuffle operations](https://spark.apache.org/docs/3.5.6/rdd-programming-guide.html#shuffle-operations)
+
+This guide targets standard Spark 3.5 behavior. Examples and diagrams are illustrative; the practice code has not been runtime-tested in this session.
+
+
 ## 1. Join types versus join strategies
 
 A join **type** determines which rows are returned (inner, left outer, right outer, full outer, left semi, left anti, cross). A join **strategy** determines how Spark executes the operation physically.
