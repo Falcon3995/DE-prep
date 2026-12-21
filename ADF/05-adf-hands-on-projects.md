@@ -40,3 +40,17 @@ Deliverables: pipeline screenshot or JSON export, run IDs, row counts, failure e
 Rubric /10: parameterization 3, correct outputs 3, failure handling 2, explanation 2. No step-by-step solution until after submission.
 ## Revision
 Explain linked service versus dataset, IR choice, Copy bottlenecks, watermarks, CDC, metadata-driven design, idempotency and CI/CD aloud. Static Mermaid diagrams render in GitHub; animation is represented by execution sequences rather than embedded video.
+
+## Sandbox preparation checklist (before the timed lab)
+Confirm allowed region, ADF creation, storage container access, Azure SQL query editor access and authentication. Prepare the two SQL batches from Project 1 locally before opening the sandbox. If services must be provisioned, the 60-minute timing may not be achievable. Do not bypass sandbox restrictions.
+### Guided project: exact artifact names
+1. Manage > Linked services > New. Create LS_SQL and LS_ADLS. Select permitted authentication; test and save both.
+2. Author > Datasets > New. Select Azure SQL Database for DS_Transactions; choose dbo.Transactions. Create DS_Parquet using ADLS Gen2 and Parquet format; choose raw container and add string dataset parameter batchFolder. Set directory dynamic content to @dataset().batchFolder.
+3. Create PL_Transactions with oldWatermark, newWatermark and batchFolder string parameters. Add Copy activity CopyTransactions. Select DS_Transactions, choose query and use the dynamic query from the original lab. Select DS_Parquet at sink; bind its batchFolder to @pipeline().parameters.batchFolder. Inspect Mapping and import schema if required.
+4. Debug using batchFolder transactions/batch1 and the original first interval. Check rowsRead/rowsCopied and destination file preview. Repeat batch2 after SQL updates. Expected records: batch1 (1,10),(2,20); batch2 (2,25),(3,30). Do not interpret the four raw records as four distinct current transactions.
+5. Use a deliberately nonexistent table for a separate test run. Restore the valid query afterward. Record the failed activity error and confirm the manual checkpoint did not advance. Publish only if sandbox permits.
+### Fallback if SQL is blocked
+Upload two CSV files with batch IDs 1 and 2, containing the same example rows. Parameterize source filename and sink folder. Copy only selected batch per run, validate counts and test missing-file failure. This demonstrates file-based incremental ingestion, not database change tracking.
+### Homework verification
+Use a test matrix: normal run -> counts 2/3/1; missing input -> expected failure; repaired input -> successful rerun without unintended duplicates. Explain how you would replace manual checkpoints with control-table transactions. Bonus (only if time remains): pass a batch date from a trigger, or add a failure log path. Keep the solution independent.
+Next: [50 technical interview questions](06-adf-technical-interview-questions.md).
