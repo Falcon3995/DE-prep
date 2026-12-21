@@ -189,3 +189,29 @@ Connection failure? IR → network → linked service → auth → DB/query.
 A pipeline definition is reusable; a pipeline run is one execution with its own run ID. Activity runs have their own status and output. Use Monitor to inspect them. A trigger run is separate from a pipeline run. Azure IR with managed virtual network can reach supported private endpoints; private access does not always require SHIR.
 
 Next module: [Data movement](02-adf-data-movement.md).
+
+## 10. Choose the execution service
+| Requirement | Recommended starting point |
+|---|---|
+| Copy files or SQL rows | Copy Activity |
+| Visual joins, filters and derived columns | Mapping Data Flow |
+| Custom PySpark and Delta Lake logic | Databricks Notebook Activity |
+| Execute database-side logic | Script or Stored Procedure Activity |
+ADF is the coordinator. Mapping Data Flow uses managed Spark compute; it is different from Copy Activity.
+### Control plane versus data plane
+The control plane schedules work and records status. The data plane reads and writes business data. ADF can be available while a private source or IR is unavailable.
+### Choose the IR
+```mermaid
+flowchart TD
+ A[Workload] --> B{Existing SSIS package?}
+ B -- Yes --> C[Azure SSIS IR]
+ B -- No --> D{Private source?}
+ D -- No --> E[Azure IR]
+ D -- Yes --> F{Supported managed private endpoint?}
+ F -- Yes --> G[Azure IR with managed VNet]
+ F -- No --> H[SHIR in reachable network]
+```
+SHIR uses a Windows host. For higher availability deploy multiple nodes of the same logical IR. A single node is a single point of failure. Select the region with source/sink geography, compliance and network latency in mind.
+### Authoring versus deployment
+Author creates definitions; Manage configures connections and IR; Monitor inspects execution. Validation checks definition problems, not full data correctness. Debug tests an unpublished pipeline; Publish updates live definitions. Publishing is not the same as running.
+Source: https://learn.microsoft.com/en-us/azure/data-factory/concepts-integration-runtime
