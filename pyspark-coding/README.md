@@ -1,6 +1,6 @@
 # PySpark coding curriculum
 
-Companion to [98 Spark concepts](../pyspark/). This commit contains 120 small-data coding problems with executable reference expressions, expected output and parametrized tests. Performance and production scenario modules follow separately if not listed below.
+Companion to [98 Spark concepts](../pyspark/). This folder contains 160 applied exercises: 120 deterministic coding problems with executable reference expressions and parameterized tests, 20 optimization labs, and 20 production troubleshooting scenarios. A separate rapid-fire bank adds 25 conceptual questions.
 
 ## Modules
 
@@ -15,6 +15,10 @@ Companion to [98 Spark concepts](../pyspark/). This commit contains 120 small-da
 - [09-date-and-string-functions](09-date-and-string-functions.md) — P096–P105 · [solutions](solutions/09-date-and-string-functions.md)
 - [10-advanced-coding-problems](10-advanced-coding-problems.md) — P106–P120 · [solutions](solutions/10-advanced-coding-problems.md)
 
+- [11-performance-optimization](11-performance-optimization.md) — P121–P140 · [solutions](solutions/11-performance-optimization.md)
+- [12-production-scenarios](12-production-scenarios.md) — P141–P160 · [solutions](solutions/12-production-scenarios.md)
+- [13-interview-question-bank](13-interview-question-bank.md)
+
 ## Run locally
 
 Use Python 3.11 and Java 17 with a disposable environment.
@@ -28,7 +32,7 @@ python -m pytest -q
 python -m exercises.attempt 001
 ```
 
-The attempt command intentionally raises NotImplementedError until you implement solve(). Tests execute the trusted reference expressions and compare unordered row multiplicities. Small fixtures are not a substitute for cluster benchmarks. Tests authored but not executed by the authoring environment.
+The attempt command intentionally raises NotImplementedError until you implement solve(). The attempt runner and 120 parameterized tests cover P001–P120. Scenario labs P121–P160 are manual. Tests execute the trusted reference expressions and compare unordered row multiplicities. Small fixtures are not a substitute for cluster benchmarks. Tests authored but not executed by the authoring environment.
 
 ## Study method
 Read questions, implement without looking, compare expected outputs, inspect the plan, explain trade-offs, then review solutions. SQL directions are concise rather than complete equivalent queries. Use [dataset fixtures](datasets/README.md).
