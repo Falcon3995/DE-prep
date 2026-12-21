@@ -1,0 +1,2370 @@
+[
+  {
+    "id": "001",
+    "expr": "tx.filter(\"status = 'OK'\").select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ],
+      [
+        6
+      ]
+    ],
+    "title": "Filter successful transactions"
+  },
+  {
+    "id": "002",
+    "expr": "tx.filter(\"amount >= 100\").select(\"id\")",
+    "rows": [
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        5
+      ]
+    ],
+    "title": "Select high-value IDs"
+  },
+  {
+    "id": "003",
+    "expr": "tx.select(F.col(\"id\").alias(\"transaction_id\"))",
+    "rows": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ],
+      [
+        6
+      ]
+    ],
+    "title": "Project and rename"
+  },
+  {
+    "id": "004",
+    "expr": "tx.select(\"id\",(F.col(\"amount\")*2).alias(\"value\"))",
+    "rows": [
+      [
+        1,
+        100
+      ],
+      [
+        2,
+        400
+      ],
+      [
+        3,
+        400
+      ],
+      [
+        4,
+        50
+      ],
+      [
+        5,
+        200
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Calculate doubled amounts"
+  },
+  {
+    "id": "005",
+    "expr": "tx.select(\"id\",F.when(F.col(\"amount\")>=100,\"high\").otherwise(\"other\").alias(\"band\"))",
+    "rows": [
+      [
+        1,
+        "other"
+      ],
+      [
+        2,
+        "high"
+      ],
+      [
+        3,
+        "high"
+      ],
+      [
+        4,
+        "other"
+      ],
+      [
+        5,
+        "high"
+      ],
+      [
+        6,
+        "other"
+      ]
+    ],
+    "title": "Classify transaction amount"
+  },
+  {
+    "id": "006",
+    "expr": "tx.select(\"id\",F.coalesce(\"amount\",F.lit(0)).alias(\"value\"))",
+    "rows": [
+      [
+        1,
+        50
+      ],
+      [
+        2,
+        200
+      ],
+      [
+        3,
+        200
+      ],
+      [
+        4,
+        25
+      ],
+      [
+        5,
+        100
+      ],
+      [
+        6,
+        0
+      ]
+    ],
+    "title": "Replace missing amounts with zero"
+  },
+  {
+    "id": "007",
+    "expr": "tx.filter(F.col(\"customer\").isin(\"A\",\"C\")).select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        6
+      ]
+    ],
+    "title": "Filter two customers"
+  },
+  {
+    "id": "008",
+    "expr": "tx.filter(F.col(\"amount\").isNotNull()).select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ]
+    ],
+    "title": "Select non-null amount"
+  },
+  {
+    "id": "009",
+    "expr": "tx.filter(F.col(\"amount\").between(25,100)).select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ]
+    ],
+    "title": "Filter by amount range inclusive"
+  },
+  {
+    "id": "010",
+    "expr": "tx.select(\"id\",F.lit(\"bank\").alias(\"source\"))",
+    "rows": [
+      [
+        1,
+        "bank"
+      ],
+      [
+        2,
+        "bank"
+      ],
+      [
+        3,
+        "bank"
+      ],
+      [
+        4,
+        "bank"
+      ],
+      [
+        5,
+        "bank"
+      ],
+      [
+        6,
+        "bank"
+      ]
+    ],
+    "title": "Add fixed source label"
+  },
+  {
+    "id": "011",
+    "expr": "tx.groupBy(\"customer\").count()",
+    "rows": [
+      [
+        "A",
+        3
+      ],
+      [
+        "B",
+        2
+      ],
+      [
+        "C",
+        1
+      ]
+    ],
+    "title": "Count rows per customer"
+  },
+  {
+    "id": "012",
+    "expr": "tx.groupBy(\"customer\").agg(F.sum(\"amount\").alias(\"total\"))",
+    "rows": [
+      [
+        "A",
+        450
+      ],
+      [
+        "B",
+        125
+      ],
+      [
+        "C",
+        null
+      ]
+    ],
+    "title": "Sum amount by customer"
+  },
+  {
+    "id": "013",
+    "expr": "tx.groupBy(\"customer\").agg(F.count(\"amount\").alias(\"n\"))",
+    "rows": [
+      [
+        "A",
+        3
+      ],
+      [
+        "B",
+        2
+      ],
+      [
+        "C",
+        0
+      ]
+    ],
+    "title": "Count non-null amounts"
+  },
+  {
+    "id": "014",
+    "expr": "tx.groupBy(\"customer\").agg(F.max(\"amount\").alias(\"max\"))",
+    "rows": [
+      [
+        "A",
+        200
+      ],
+      [
+        "B",
+        100
+      ],
+      [
+        "C",
+        null
+      ]
+    ],
+    "title": "Maximum per customer"
+  },
+  {
+    "id": "015",
+    "expr": "tx.groupBy(\"customer\").agg(F.min(\"amount\").alias(\"min\"))",
+    "rows": [
+      [
+        "A",
+        50
+      ],
+      [
+        "B",
+        25
+      ],
+      [
+        "C",
+        null
+      ]
+    ],
+    "title": "Minimum per customer"
+  },
+  {
+    "id": "016",
+    "expr": "tx.groupBy(\"customer\").agg(F.avg(\"amount\").alias(\"avg\"))",
+    "rows": [
+      [
+        "A",
+        150
+      ],
+      [
+        "B",
+        62.5
+      ],
+      [
+        "C",
+        null
+      ]
+    ],
+    "title": "Average per customer"
+  },
+  {
+    "id": "017",
+    "expr": "tx.groupBy(\"customer\").agg(F.countDistinct(\"amount\").alias(\"n\"))",
+    "rows": [
+      [
+        "A",
+        2
+      ],
+      [
+        "B",
+        2
+      ],
+      [
+        "C",
+        0
+      ]
+    ],
+    "title": "Count distinct amounts per customer"
+  },
+  {
+    "id": "018",
+    "expr": "tx.groupBy(\"customer\").agg(F.sum(F.when(F.col(\"status\")==\"OK\",F.col(\"amount\")).otherwise(0)).alias(\"total\"))",
+    "rows": [
+      [
+        "A",
+        250
+      ],
+      [
+        "B",
+        125
+      ],
+      [
+        "C",
+        null
+      ]
+    ],
+    "title": "Conditional successful total"
+  },
+  {
+    "id": "019",
+    "expr": "tx.groupBy(\"customer\").count().filter(\"count>=2\")",
+    "rows": [
+      [
+        "A",
+        3
+      ],
+      [
+        "B",
+        2
+      ]
+    ],
+    "title": "Customers with at least two records"
+  },
+  {
+    "id": "020",
+    "expr": "tx.agg(F.count(\"*\").alias(\"n\"),F.sum(\"amount\").alias(\"total\"))",
+    "rows": [
+      [
+        6,
+        575
+      ]
+    ],
+    "title": "Global count and total"
+  },
+  {
+    "id": "021",
+    "expr": "tx.withColumn(\"rn\",F.row_number().over(Window.partitionBy(\"customer\").orderBy(F.desc(\"day\"),F.desc(\"id\")))).filter(\"rn=1\").select(\"id\")",
+    "rows": [
+      [
+        3
+      ],
+      [
+        5
+      ],
+      [
+        6
+      ]
+    ],
+    "title": "Latest transaction per customer"
+  },
+  {
+    "id": "022",
+    "expr": "tx.withColumn(\"rn\",F.row_number().over(w)).filter(\"rn=1\").select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        4
+      ],
+      [
+        6
+      ]
+    ],
+    "title": "Earliest transaction per customer"
+  },
+  {
+    "id": "023",
+    "expr": "tx.withColumn(\"rn\",F.row_number().over(Window.partitionBy(\"customer\").orderBy(F.desc_nulls_last(\"amount\"),\"id\"))).filter(\"rn<=2\").select(\"id\")",
+    "rows": [
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ],
+      [
+        6
+      ]
+    ],
+    "title": "Exactly top two amounts per customer"
+  },
+  {
+    "id": "024",
+    "expr": "tx.filter(\"amount IS NOT NULL\").withColumn(\"r\",F.rank().over(Window.partitionBy(\"customer\").orderBy(F.desc(\"amount\")))).filter(\"r=1\").select(\"id\")",
+    "rows": [
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        5
+      ]
+    ],
+    "title": "Highest amount including ties"
+  },
+  {
+    "id": "025",
+    "expr": "tx.filter(\"amount IS NOT NULL\").withColumn(\"r\",F.dense_rank().over(Window.partitionBy(\"customer\").orderBy(F.desc(\"amount\")))).filter(\"r=2\").select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        4
+      ]
+    ],
+    "title": "Second distinct amount"
+  },
+  {
+    "id": "026",
+    "expr": "tx.filter(\"customer='A'\").select(\"id\",F.rank().over(Window.orderBy(F.desc(\"amount\"))).alias(\"r\"))",
+    "rows": [
+      [
+        1,
+        3
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        3,
+        1
+      ]
+    ],
+    "title": "Rank amounts including gaps for A"
+  },
+  {
+    "id": "027",
+    "expr": "tx.filter(\"customer='A'\").select(\"id\",F.dense_rank().over(Window.orderBy(F.desc(\"amount\"))).alias(\"r\"))",
+    "rows": [
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        3,
+        1
+      ]
+    ],
+    "title": "Dense ranks for A"
+  },
+  {
+    "id": "028",
+    "expr": "tx.select(\"id\",F.lag(\"amount\").over(w).alias(\"prev\"))",
+    "rows": [
+      [
+        1,
+        null
+      ],
+      [
+        2,
+        50
+      ],
+      [
+        3,
+        200
+      ],
+      [
+        4,
+        null
+      ],
+      [
+        5,
+        25
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Previous amount"
+  },
+  {
+    "id": "029",
+    "expr": "tx.select(\"id\",F.lead(\"amount\").over(w).alias(\"next\"))",
+    "rows": [
+      [
+        1,
+        200
+      ],
+      [
+        2,
+        200
+      ],
+      [
+        3,
+        null
+      ],
+      [
+        4,
+        100
+      ],
+      [
+        5,
+        null
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Next amount"
+  },
+  {
+    "id": "030",
+    "expr": "tx.select(\"id\",(F.col(\"amount\")-F.lag(\"amount\").over(w)).alias(\"diff\"))",
+    "rows": [
+      [
+        1,
+        null
+      ],
+      [
+        2,
+        150
+      ],
+      [
+        3,
+        0
+      ],
+      [
+        4,
+        null
+      ],
+      [
+        5,
+        75
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Difference from previous amount"
+  },
+  {
+    "id": "031",
+    "expr": "tx.select(\"id\",F.sum(\"amount\").over(w.rowsBetween(Window.unboundedPreceding,0)).alias(\"running\"))",
+    "rows": [
+      [
+        1,
+        50
+      ],
+      [
+        2,
+        250
+      ],
+      [
+        3,
+        450
+      ],
+      [
+        4,
+        25
+      ],
+      [
+        5,
+        125
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Running sum by row"
+  },
+  {
+    "id": "032",
+    "expr": "tx.select(\"id\",F.sum(\"amount\").over(w.rowsBetween(-1,0)).alias(\"total\"))",
+    "rows": [
+      [
+        1,
+        50
+      ],
+      [
+        2,
+        250
+      ],
+      [
+        3,
+        400
+      ],
+      [
+        4,
+        25
+      ],
+      [
+        5,
+        125
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Trailing two records"
+  },
+  {
+    "id": "033",
+    "expr": "tx.select(\"id\",F.sum(\"amount\").over(Window.partitionBy(\"customer\")).alias(\"total\"))",
+    "rows": [
+      [
+        1,
+        450
+      ],
+      [
+        2,
+        450
+      ],
+      [
+        3,
+        450
+      ],
+      [
+        4,
+        125
+      ],
+      [
+        5,
+        125
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Customer total on every row"
+  },
+  {
+    "id": "034",
+    "expr": "tx.select(\"id\",F.count(\"*\").over(Window.partitionBy(\"customer\")).alias(\"n\"))",
+    "rows": [
+      [
+        1,
+        3
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        3,
+        3
+      ],
+      [
+        4,
+        2
+      ],
+      [
+        5,
+        2
+      ],
+      [
+        6,
+        1
+      ]
+    ],
+    "title": "Customer row count on every row"
+  },
+  {
+    "id": "035",
+    "expr": "tx.select(\"id\",F.first(\"amount\").over(w.rowsBetween(Window.unboundedPreceding,Window.unboundedFollowing)).alias(\"first\"))",
+    "rows": [
+      [
+        1,
+        50
+      ],
+      [
+        2,
+        50
+      ],
+      [
+        3,
+        50
+      ],
+      [
+        4,
+        25
+      ],
+      [
+        5,
+        25
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "First amount in customer sequence"
+  },
+  {
+    "id": "036",
+    "expr": "tx.select(\"id\",F.last(\"amount\").over(w.rowsBetween(Window.unboundedPreceding,Window.unboundedFollowing)).alias(\"last\"))",
+    "rows": [
+      [
+        1,
+        200
+      ],
+      [
+        2,
+        200
+      ],
+      [
+        3,
+        200
+      ],
+      [
+        4,
+        100
+      ],
+      [
+        5,
+        100
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Last amount in customer sequence"
+  },
+  {
+    "id": "037",
+    "expr": "tx.select(\"id\",F.sum(\"amount\").over(Window.partitionBy(\"customer\").orderBy(\"day\").rangeBetween(Window.unboundedPreceding,0)).alias(\"total\"))",
+    "rows": [
+      [
+        1,
+        50
+      ],
+      [
+        2,
+        450
+      ],
+      [
+        3,
+        450
+      ],
+      [
+        4,
+        25
+      ],
+      [
+        5,
+        125
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Calendar-day peer running sum"
+  },
+  {
+    "id": "038",
+    "expr": "tx.select(\"id\",F.sum(\"amount\").over(Window.partitionBy(\"customer\").orderBy(F.datediff(\"day\",F.lit(\"1970-01-01\"))).rangeBetween(-1,0)).alias(\"total\"))",
+    "rows": [
+      [
+        1,
+        50
+      ],
+      [
+        2,
+        450
+      ],
+      [
+        3,
+        450
+      ],
+      [
+        4,
+        25
+      ],
+      [
+        5,
+        100
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Trailing two calendar dates"
+  },
+  {
+    "id": "039",
+    "expr": "tx.filter(\"customer='A'\").select(\"id\",F.ntile(2).over(Window.orderBy(\"day\",\"id\")).alias(\"tile\"))",
+    "rows": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        3,
+        2
+      ]
+    ],
+    "title": "Assign two tiles to A"
+  },
+  {
+    "id": "040",
+    "expr": "tx.withColumn(\"prior_max\",F.max(\"amount\").over(w.rowsBetween(Window.unboundedPreceding,-1))).filter(F.col(\"amount\").isNotNull() & (F.col(\"prior_max\").isNull() | (F.col(\"amount\")>F.col(\"prior_max\")))).select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ]
+    ],
+    "title": "Find new maximum amounts in sequence"
+  },
+  {
+    "id": "041",
+    "expr": "tx.join(dim,\"customer\").select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ]
+    ],
+    "title": "Inner join to known customers"
+  },
+  {
+    "id": "042",
+    "expr": "tx.join(dim,\"customer\",\"left\").select(\"id\",\"region\")",
+    "rows": [
+      [
+        1,
+        "East"
+      ],
+      [
+        2,
+        "East"
+      ],
+      [
+        3,
+        "East"
+      ],
+      [
+        4,
+        "West"
+      ],
+      [
+        5,
+        "West"
+      ],
+      [
+        6,
+        null
+      ]
+    ],
+    "title": "Left join preserves transactions"
+  },
+  {
+    "id": "043",
+    "expr": "tx.join(dim,\"customer\",\"left_anti\").select(\"id\")",
+    "rows": [
+      [
+        6
+      ]
+    ],
+    "title": "Find transactions without dimension"
+  },
+  {
+    "id": "044",
+    "expr": "tx.join(dim,\"customer\",\"left_semi\").select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ]
+    ],
+    "title": "Find transactions with dimension"
+  },
+  {
+    "id": "045",
+    "expr": "dim.join(tx,\"customer\",\"left_anti\").select(\"customer\")",
+    "rows": [
+      [
+        "D"
+      ]
+    ],
+    "title": "Find dimension without transactions"
+  },
+  {
+    "id": "046",
+    "expr": "tx.select(\"customer\").distinct().join(dim.select(\"customer\"),\"customer\",\"full\")",
+    "rows": [
+      [
+        "A"
+      ],
+      [
+        "B"
+      ],
+      [
+        "C"
+      ],
+      [
+        "D"
+      ]
+    ],
+    "title": "Full join distinct customer keys"
+  },
+  {
+    "id": "047",
+    "expr": "tx.join(dim,\"customer\",\"right\").select(\"id\",\"customer\")",
+    "rows": [
+      [
+        1,
+        "A"
+      ],
+      [
+        2,
+        "A"
+      ],
+      [
+        3,
+        "A"
+      ],
+      [
+        4,
+        "B"
+      ],
+      [
+        5,
+        "B"
+      ],
+      [
+        null,
+        "D"
+      ]
+    ],
+    "title": "Right join dimension coverage"
+  },
+  {
+    "id": "048",
+    "expr": "dim.select(\"customer\").crossJoin(spark.createDataFrame([(\"USD\",),(\"EUR\",)],\"currency string\"))",
+    "rows": [
+      [
+        "A",
+        "USD"
+      ],
+      [
+        "A",
+        "EUR"
+      ],
+      [
+        "B",
+        "USD"
+      ],
+      [
+        "B",
+        "EUR"
+      ],
+      [
+        "D",
+        "USD"
+      ],
+      [
+        "D",
+        "EUR"
+      ]
+    ],
+    "title": "Cross join customers and currencies"
+  },
+  {
+    "id": "049",
+    "expr": "tx.filter(\"id<=2\").select(\"id\").union(tx.filter(\"id=2\").select(\"id\"))",
+    "rows": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "title": "Union all ID subsets"
+  },
+  {
+    "id": "050",
+    "expr": "tx.filter(\"id=1\").select(\"id\",\"customer\").unionByName(tx.filter(\"id=2\").select(\"customer\",\"id\"))",
+    "rows": [
+      [
+        1,
+        "A"
+      ],
+      [
+        2,
+        "A"
+      ]
+    ],
+    "title": "Union by name reordered columns"
+  },
+  {
+    "id": "051",
+    "expr": "tx.select(\"customer\").intersect(dim.select(\"customer\"))",
+    "rows": [
+      [
+        "A"
+      ],
+      [
+        "B"
+      ]
+    ],
+    "title": "Intersect customer lists"
+  },
+  {
+    "id": "052",
+    "expr": "tx.select(\"customer\").subtract(dim.select(\"customer\"))",
+    "rows": [
+      [
+        "C"
+      ]
+    ],
+    "title": "Except distinct customer lists"
+  },
+  {
+    "id": "053",
+    "expr": "tx.select(\"customer\").exceptAll(dim.select(\"customer\"))",
+    "rows": [
+      [
+        "A"
+      ],
+      [
+        "A"
+      ],
+      [
+        "B"
+      ],
+      [
+        "C"
+      ]
+    ],
+    "title": "Except all multiplicities"
+  },
+  {
+    "id": "054",
+    "expr": "tx.select(\"customer\").intersectAll(dim.select(\"customer\"))",
+    "rows": [
+      [
+        "A"
+      ],
+      [
+        "B"
+      ]
+    ],
+    "title": "Intersect all multiplicities"
+  },
+  {
+    "id": "055",
+    "expr": "tx.alias(\"a\").join(tx.alias(\"b\"),F.col(\"a.amount\").eqNullSafe(F.col(\"b.amount\"))).select(F.col(\"a.id\").alias(\"a\"),F.col(\"b.id\").alias(\"b\"))",
+    "rows": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        2
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        3,
+        2
+      ],
+      [
+        3,
+        3
+      ],
+      [
+        4,
+        4
+      ],
+      [
+        5,
+        5
+      ],
+      [
+        6,
+        6
+      ]
+    ],
+    "title": "Null-safe self match on amount"
+  },
+  {
+    "id": "056",
+    "expr": "nested.select(\"id\",F.get(\"tags\",0).alias(\"value\"))",
+    "rows": [
+      [
+        1,
+        "red"
+      ],
+      [
+        2,
+        null
+      ],
+      [
+        3,
+        null
+      ]
+    ],
+    "title": "Get first array element"
+  },
+  {
+    "id": "057",
+    "expr": "nested.select(\"id\",F.when(F.col(\"tags\").isNotNull(),F.size(\"tags\")).alias(\"n\"))",
+    "rows": [
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        0
+      ],
+      [
+        3,
+        null
+      ]
+    ],
+    "title": "Count array elements with null preserved"
+  },
+  {
+    "id": "058",
+    "expr": "nested.select(\"id\",F.explode(\"tags\").alias(\"tag\"))",
+    "rows": [
+      [
+        1,
+        "red"
+      ],
+      [
+        1,
+        "blue"
+      ]
+    ],
+    "title": "Explode tags"
+  },
+  {
+    "id": "059",
+    "expr": "nested.select(\"id\",F.explode_outer(\"tags\").alias(\"tag\"))",
+    "rows": [
+      [
+        1,
+        "red"
+      ],
+      [
+        1,
+        "blue"
+      ],
+      [
+        2,
+        null
+      ],
+      [
+        3,
+        null
+      ]
+    ],
+    "title": "Explode outer tags"
+  },
+  {
+    "id": "060",
+    "expr": "nested.select(\"id\",F.posexplode(\"tags\").alias(\"pos\",\"tag\"))",
+    "rows": [
+      [
+        1,
+        0,
+        "red"
+      ],
+      [
+        1,
+        1,
+        "blue"
+      ]
+    ],
+    "title": "Position and tag"
+  },
+  {
+    "id": "061",
+    "expr": "nested.select(\"id\",F.col(\"address.city\").alias(\"city\"))",
+    "rows": [
+      [
+        1,
+        "Cleveland"
+      ],
+      [
+        2,
+        "Akron"
+      ],
+      [
+        3,
+        null
+      ]
+    ],
+    "title": "Extract struct city"
+  },
+  {
+    "id": "062",
+    "expr": "nested.select(\"id\",F.element_at(\"balances\",F.lit(\"USD\")).alias(\"usd\"))",
+    "rows": [
+      [
+        1,
+        10
+      ],
+      [
+        2,
+        null
+      ],
+      [
+        3,
+        null
+      ]
+    ],
+    "title": "Read map USD value"
+  },
+  {
+    "id": "063",
+    "expr": "nested.select(\"id\",F.transform(\"tags\",lambda x:F.upper(x)).alias(\"tags\"))",
+    "rows": [
+      [
+        1,
+        [
+          "RED",
+          "BLUE"
+        ]
+      ],
+      [
+        2,
+        []
+      ],
+      [
+        3,
+        null
+      ]
+    ],
+    "title": "Uppercase array entries"
+  },
+  {
+    "id": "064",
+    "expr": "nested.select(\"id\",F.filter(\"tags\",lambda x:x.startswith(\"b\")).alias(\"tags\"))",
+    "rows": [
+      [
+        1,
+        [
+          "blue"
+        ]
+      ],
+      [
+        2,
+        []
+      ],
+      [
+        3,
+        null
+      ]
+    ],
+    "title": "Keep tags beginning with b"
+  },
+  {
+    "id": "065",
+    "expr": "nested.select(\"id\",F.array_contains(\"tags\",\"red\").alias(\"found\"))",
+    "rows": [
+      [
+        1,
+        true
+      ],
+      [
+        2,
+        false
+      ],
+      [
+        3,
+        null
+      ]
+    ],
+    "title": "Test membership in tags"
+  },
+  {
+    "id": "066",
+    "expr": "parsed.select(\"doc.id\")",
+    "rows": [
+      [
+        "e1"
+      ],
+      [
+        "e2"
+      ],
+      [
+        null
+      ]
+    ],
+    "title": "Parse event ID"
+  },
+  {
+    "id": "067",
+    "expr": "parsed.select(\"doc.customer.id\")",
+    "rows": [
+      [
+        "A"
+      ],
+      [
+        "B"
+      ],
+      [
+        null
+      ]
+    ],
+    "title": "Extract nested customer"
+  },
+  {
+    "id": "068",
+    "expr": "parsed.select(\"doc.id\",F.explode(\"doc.items\").alias(\"item\")).select(\"id\",\"item.sku\",\"item.qty\")",
+    "rows": [
+      [
+        "e1",
+        "x",
+        2
+      ],
+      [
+        "e1",
+        "y",
+        1
+      ]
+    ],
+    "title": "Flatten event lines"
+  },
+  {
+    "id": "069",
+    "expr": "parsed.filter(\"doc.id IS NOT NULL\").select(\"doc.id\",F.explode_outer(\"doc.items\").alias(\"item\")).select(\"id\",\"item.sku\")",
+    "rows": [
+      [
+        "e1",
+        "x"
+      ],
+      [
+        "e1",
+        "y"
+      ],
+      [
+        "e2",
+        null
+      ]
+    ],
+    "title": "Preserve empty parent events"
+  },
+  {
+    "id": "070",
+    "expr": "parsed.filter(\"doc.id IS NOT NULL\").select(\"doc.id\",F.size(\"doc.items\").alias(\"n\"))",
+    "rows": [
+      [
+        "e1",
+        2
+      ],
+      [
+        "e2",
+        0
+      ]
+    ],
+    "title": "Count lines per valid event"
+  },
+  {
+    "id": "071",
+    "expr": "parsed.filter(\"doc.id IS NOT NULL\").select(\"doc.id\",F.aggregate(\"doc.items\",F.lit(0),lambda a,x:a+x.qty).alias(\"qty\"))",
+    "rows": [
+      [
+        "e1",
+        3
+      ],
+      [
+        "e2",
+        0
+      ]
+    ],
+    "title": "Total quantity without exploding"
+  },
+  {
+    "id": "072",
+    "expr": "parsed.filter(\"doc.id IS NULL\").select(\"raw_id\")",
+    "rows": [
+      [
+        3
+      ]
+    ],
+    "title": "Identify invalid or missing event IDs"
+  },
+  {
+    "id": "073",
+    "expr": "parsed.filter(\"doc.id IS NOT NULL\").agg(F.count(\"*\").alias(\"n\"))",
+    "rows": [
+      [
+        2
+      ]
+    ],
+    "title": "Count successfully identified events"
+  },
+  {
+    "id": "074",
+    "expr": "parsed.filter(\"doc.id IS NOT NULL\").select(\"doc.id\",F.get(\"doc.items\",0).getField(\"sku\").alias(\"sku\"))",
+    "rows": [
+      [
+        "e1",
+        "x"
+      ],
+      [
+        "e2",
+        null
+      ]
+    ],
+    "title": "Extract first SKU safely"
+  },
+  {
+    "id": "075",
+    "expr": "parsed.filter(\"doc.id IS NOT NULL\").select(\"doc.id\",F.to_json(\"doc.customer\").alias(\"json\"))",
+    "rows": [
+      [
+        "e1",
+        "{\"id\":\"A\"}"
+      ],
+      [
+        "e2",
+        "{\"id\":\"B\"}"
+      ]
+    ],
+    "title": "Serialize parsed customer back to JSON"
+  },
+  {
+    "id": "076",
+    "expr": "dirty.select(\"id\",F.trim(\"name\").alias(\"name\"))",
+    "rows": [
+      [
+        1,
+        "Ravi"
+      ],
+      [
+        2,
+        ""
+      ],
+      [
+        3,
+        null
+      ],
+      [
+        4,
+        "RAM"
+      ]
+    ],
+    "title": "Trim raw name"
+  },
+  {
+    "id": "077",
+    "expr": "dirty.select(\"id\",F.lower(F.trim(\"name\")).alias(\"name\"))",
+    "rows": [
+      [
+        1,
+        "ravi"
+      ],
+      [
+        2,
+        ""
+      ],
+      [
+        3,
+        null
+      ],
+      [
+        4,
+        "ram"
+      ]
+    ],
+    "title": "Normalize name case"
+  },
+  {
+    "id": "078",
+    "expr": "dirty.filter(F.trim(\"name\")==\"\").select(\"id\")",
+    "rows": [
+      [
+        2
+      ]
+    ],
+    "title": "Find blank names"
+  },
+  {
+    "id": "079",
+    "expr": "dirty.filter(\"name IS NULL\").select(\"id\")",
+    "rows": [
+      [
+        3
+      ]
+    ],
+    "title": "Find missing names"
+  },
+  {
+    "id": "080",
+    "expr": "dirty.select(\"id\",F.expr(\"try_cast(raw_amount AS INT)\").alias(\"amount\"))",
+    "rows": [
+      [
+        1,
+        10
+      ],
+      [
+        2,
+        null
+      ],
+      [
+        3,
+        null
+      ],
+      [
+        4,
+        20
+      ]
+    ],
+    "title": "Safe integer parsing"
+  },
+  {
+    "id": "081",
+    "expr": "dirty.filter(F.col(\"raw_amount\").isNotNull() & F.expr(\"try_cast(raw_amount AS INT) IS NULL\")).select(\"id\")",
+    "rows": [
+      [
+        2
+      ]
+    ],
+    "title": "Quarantine invalid nonnull numeric values"
+  },
+  {
+    "id": "082",
+    "expr": "dirty.select(\"id\",F.col(\"account\").alias(\"account\"))",
+    "rows": [
+      [
+        1,
+        "001"
+      ],
+      [
+        2,
+        "002"
+      ],
+      [
+        3,
+        "003"
+      ],
+      [
+        4,
+        "004"
+      ]
+    ],
+    "title": "Preserve leading zero IDs"
+  },
+  {
+    "id": "083",
+    "expr": "dirty.select(\"id\",F.when(F.trim(\"name\")!=\"\",F.trim(\"name\")).alias(\"name\"))",
+    "rows": [
+      [
+        1,
+        "Ravi"
+      ],
+      [
+        2,
+        null
+      ],
+      [
+        3,
+        null
+      ],
+      [
+        4,
+        "RAM"
+      ]
+    ],
+    "title": "Canonicalize blanks to NULL"
+  },
+  {
+    "id": "084",
+    "expr": "dirty.filter(F.expr(\"try_cast(raw_amount AS INT) IS NULL\")).select(\"id\")",
+    "rows": [
+      [
+        2
+      ],
+      [
+        3
+      ]
+    ],
+    "title": "Find invalid or missing amounts"
+  },
+  {
+    "id": "085",
+    "expr": "dirty.select(\"id\",F.coalesce(\"name\",F.lit(\"UNKNOWN\")).alias(\"name\"))",
+    "rows": [
+      [
+        1,
+        " Ravi "
+      ],
+      [
+        2,
+        ""
+      ],
+      [
+        3,
+        "UNKNOWN"
+      ],
+      [
+        4,
+        "RAM"
+      ]
+    ],
+    "title": "Replace missing names with explicit label"
+  },
+  {
+    "id": "086",
+    "expr": "updates.distinct().select(\"key\",\"seq\",\"value\")",
+    "rows": [
+      [
+        "A",
+        1,
+        "old"
+      ],
+      [
+        "A",
+        2,
+        "new"
+      ],
+      [
+        "A",
+        3,
+        "fix"
+      ],
+      [
+        "B",
+        1,
+        "only"
+      ]
+    ],
+    "title": "Distinct full update rows"
+  },
+  {
+    "id": "087",
+    "expr": "updates.groupBy(\"key\",\"seq\",\"value\").count().filter(\"count>1\")",
+    "rows": [
+      [
+        "A",
+        2,
+        "new",
+        2
+      ]
+    ],
+    "title": "Find duplicate full rows"
+  },
+  {
+    "id": "088",
+    "expr": "updates.groupBy(\"key\").count().filter(\"count>1\").select(\"key\")",
+    "rows": [
+      [
+        "A"
+      ]
+    ],
+    "title": "Find keys with multiple updates"
+  },
+  {
+    "id": "089",
+    "expr": "updates.select(\"key\").distinct()",
+    "rows": [
+      [
+        "A"
+      ],
+      [
+        "B"
+      ]
+    ],
+    "title": "Unique key projection"
+  },
+  {
+    "id": "090",
+    "expr": "updates.groupBy(\"key\").agg(F.max(\"seq\").alias(\"seq\"))",
+    "rows": [
+      [
+        "A",
+        3
+      ],
+      [
+        "B",
+        1
+      ]
+    ],
+    "title": "Latest sequence per key"
+  },
+  {
+    "id": "091",
+    "expr": "updates.distinct().withColumn(\"rn\",F.row_number().over(Window.partitionBy(\"key\").orderBy(F.desc(\"seq\"),\"value\"))).filter(\"rn=1\").select(\"key\",\"value\")",
+    "rows": [
+      [
+        "A",
+        "fix"
+      ],
+      [
+        "B",
+        "only"
+      ]
+    ],
+    "title": "Choose latest record deterministically"
+  },
+  {
+    "id": "092",
+    "expr": "updates.distinct().withColumn(\"rn\",F.row_number().over(Window.partitionBy(\"key\").orderBy(\"seq\",\"value\"))).filter(\"rn=1\").select(\"key\",\"value\")",
+    "rows": [
+      [
+        "A",
+        "old"
+      ],
+      [
+        "B",
+        "only"
+      ]
+    ],
+    "title": "Choose earliest record deterministically"
+  },
+  {
+    "id": "093",
+    "expr": "updates.distinct().withColumn(\"mx\",F.max(\"seq\").over(Window.partitionBy(\"key\"))).filter(\"seq<mx\").select(\"key\",\"seq\")",
+    "rows": [
+      [
+        "A",
+        1
+      ],
+      [
+        "A",
+        2
+      ]
+    ],
+    "title": "Find all nonlatest distinct records"
+  },
+  {
+    "id": "094",
+    "expr": "updates.groupBy(\"key\").agg(F.countDistinct(\"seq\").alias(\"n\"))",
+    "rows": [
+      [
+        "A",
+        3
+      ],
+      [
+        "B",
+        1
+      ]
+    ],
+    "title": "Count distinct update sequences"
+  },
+  {
+    "id": "095",
+    "expr": "updates.groupBy(\"key\",\"seq\").agg(F.countDistinct(\"value\").alias(\"n\")).filter(\"n>1\").select(\"key\",\"seq\")",
+    "rows": [],
+    "title": "Detect conflicting payload per sequence"
+  },
+  {
+    "id": "096",
+    "expr": "tx.select(\"id\",F.year(\"day\").alias(\"year\"))",
+    "rows": [
+      [
+        1,
+        2026
+      ],
+      [
+        2,
+        2026
+      ],
+      [
+        3,
+        2026
+      ],
+      [
+        4,
+        2026
+      ],
+      [
+        5,
+        2026
+      ],
+      [
+        6,
+        2026
+      ]
+    ],
+    "title": "Extract year"
+  },
+  {
+    "id": "097",
+    "expr": "tx.select(\"id\",F.dayofmonth(\"day\").alias(\"d\"))",
+    "rows": [
+      [
+        1,
+        1
+      ],
+      [
+        2,
+        2
+      ],
+      [
+        3,
+        2
+      ],
+      [
+        4,
+        1
+      ],
+      [
+        5,
+        3
+      ],
+      [
+        6,
+        3
+      ]
+    ],
+    "title": "Extract day of month"
+  },
+  {
+    "id": "098",
+    "expr": "tx.select(\"id\",F.date_format(F.date_add(\"day\",1),\"yyyy-MM-dd\").alias(\"d\"))",
+    "rows": [
+      [
+        1,
+        "2026-01-02"
+      ],
+      [
+        2,
+        "2026-01-03"
+      ],
+      [
+        3,
+        "2026-01-03"
+      ],
+      [
+        4,
+        "2026-01-02"
+      ],
+      [
+        5,
+        "2026-01-04"
+      ],
+      [
+        6,
+        "2026-01-04"
+      ]
+    ],
+    "title": "Add one day"
+  },
+  {
+    "id": "099",
+    "expr": "tx.select(\"id\",F.datediff(\"day\",F.lit(\"2026-01-01\")).alias(\"n\"))",
+    "rows": [
+      [
+        1,
+        0
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        3,
+        1
+      ],
+      [
+        4,
+        0
+      ],
+      [
+        5,
+        2
+      ],
+      [
+        6,
+        2
+      ]
+    ],
+    "title": "Days since January first"
+  },
+  {
+    "id": "100",
+    "expr": "tx.select(F.date_format(F.last_day(\"day\"),\"yyyy-MM-dd\").alias(\"month_end\")).distinct()",
+    "rows": [
+      [
+        "2026-01-31"
+      ]
+    ],
+    "title": "Month-end date"
+  },
+  {
+    "id": "101",
+    "expr": "tx.select(\"id\",F.concat_ws(\"-\", \"customer\",F.col(\"id\").cast(\"string\")).alias(\"key\"))",
+    "rows": [
+      [
+        1,
+        "A-1"
+      ],
+      [
+        2,
+        "A-2"
+      ],
+      [
+        3,
+        "A-3"
+      ],
+      [
+        4,
+        "B-4"
+      ],
+      [
+        5,
+        "B-5"
+      ],
+      [
+        6,
+        "C-6"
+      ]
+    ],
+    "title": "Concatenate customer and ID"
+  },
+  {
+    "id": "102",
+    "expr": "dirty.select(\"id\",F.regexp_extract(\"account\",\"([0-9]+)\",1).alias(\"digits\"))",
+    "rows": [
+      [
+        1,
+        "001"
+      ],
+      [
+        2,
+        "002"
+      ],
+      [
+        3,
+        "003"
+      ],
+      [
+        4,
+        "004"
+      ]
+    ],
+    "title": "Extract account digits"
+  },
+  {
+    "id": "103",
+    "expr": "dirty.select(\"id\",F.regexp_replace(\"account\",\"^0+\",\"\").alias(\"display\"))",
+    "rows": [
+      [
+        1,
+        "1"
+      ],
+      [
+        2,
+        "2"
+      ],
+      [
+        3,
+        "3"
+      ],
+      [
+        4,
+        "4"
+      ]
+    ],
+    "title": "Replace leading zeros for display only"
+  },
+  {
+    "id": "104",
+    "expr": "dirty.select(\"id\",F.length(F.trim(\"name\")).alias(\"n\"))",
+    "rows": [
+      [
+        1,
+        4
+      ],
+      [
+        2,
+        0
+      ],
+      [
+        3,
+        null
+      ],
+      [
+        4,
+        3
+      ]
+    ],
+    "title": "Name length after trim"
+  },
+  {
+    "id": "105",
+    "expr": "tx.select(F.date_format(\"day\",\"yyyy-MM\").alias(\"month\")).distinct()",
+    "rows": [
+      [
+        "2026-01"
+      ]
+    ],
+    "title": "Format date as year-month"
+  },
+  {
+    "id": "106",
+    "expr": "tx.groupBy(\"day\").agg(F.sum(\"amount\").alias(\"total\")).select(F.date_format(\"day\",\"yyyy-MM-dd\").alias(\"day\"),\"total\")",
+    "rows": [
+      [
+        "2026-01-01",
+        75
+      ],
+      [
+        "2026-01-02",
+        400
+      ],
+      [
+        "2026-01-03",
+        100
+      ]
+    ],
+    "title": "Daily transaction totals"
+  },
+  {
+    "id": "107",
+    "expr": "tx.groupBy(\"day\").count().filter(\"count>=2\").select(F.date_format(\"day\",\"yyyy-MM-dd\").alias(\"day\"))",
+    "rows": [
+      [
+        "2026-01-01"
+      ],
+      [
+        "2026-01-02"
+      ],
+      [
+        "2026-01-03"
+      ]
+    ],
+    "title": "Days with at least two transactions"
+  },
+  {
+    "id": "108",
+    "expr": "tx.withColumn(\"avg\",F.avg(\"amount\").over(Window.partitionBy(\"customer\"))).filter(\"amount>avg\").select(\"id\")",
+    "rows": [
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        5
+      ]
+    ],
+    "title": "Find transactions above customer average"
+  },
+  {
+    "id": "109",
+    "expr": "tx.filter(\"status='OK'\").withColumn(\"rn\",F.row_number().over(w)).filter(\"rn=1\").select(\"id\")",
+    "rows": [
+      [
+        1
+      ],
+      [
+        4
+      ],
+      [
+        6
+      ]
+    ],
+    "title": "Find first successful transaction per customer"
+  },
+  {
+    "id": "110",
+    "expr": "tx.groupBy(\"customer\").agg(F.sum(\"amount\").alias(\"total\")).orderBy(F.desc_nulls_last(\"total\"),\"customer\").limit(1)",
+    "rows": [
+      [
+        "A",
+        450
+      ]
+    ],
+    "title": "Find customer with highest total"
+  },
+  {
+    "id": "111",
+    "expr": "tx.filter(\"status='CANCELLED'\").select(\"customer\").distinct()",
+    "rows": [
+      [
+        "A"
+      ]
+    ],
+    "title": "Customers with cancelled transactions"
+  },
+  {
+    "id": "112",
+    "expr": "tx.groupBy(\"customer\").agg(F.sum(F.when(F.col(\"status\")!=\"OK\",1).otherwise(0)).alias(\"bad\")).filter(\"bad=0\").select(\"customer\")",
+    "rows": [
+      [
+        "B"
+      ],
+      [
+        "C"
+      ]
+    ],
+    "title": "Customers with only successful transactions"
+  },
+  {
+    "id": "113",
+    "expr": "tx.groupBy(\"customer\").pivot(\"status\",[\"OK\",\"CANCELLED\"]).count().fillna(0)",
+    "rows": [
+      [
+        "A",
+        2,
+        1
+      ],
+      [
+        "B",
+        2,
+        0
+      ],
+      [
+        "C",
+        1,
+        0
+      ]
+    ],
+    "title": "Pivot success and cancellation counts"
+  },
+  {
+    "id": "114",
+    "expr": "tx.select(\"customer\",\"day\").distinct().agg(F.count(\"*\").alias(\"n\"))",
+    "rows": [
+      [
+        5
+      ]
+    ],
+    "title": "Count unique customer-date pairs"
+  },
+  {
+    "id": "115",
+    "expr": "tx.filter(\"customer='B'\").agg(F.min(\"day\").alias(\"lo\"),F.max(\"day\").alias(\"hi\")).select(F.explode(F.sequence(\"lo\",\"hi\")).alias(\"day\")).join(tx.filter(\"customer='B'\").select(\"day\"),\"day\",\"left_anti\").select(F.date_format(\"day\",\"yyyy-MM-dd\").alias(\"day\"))",
+    "rows": [
+      [
+        "2026-01-02"
+      ]
+    ],
+    "title": "Find missing daily dates for B"
+  },
+  {
+    "id": "116",
+    "expr": "tx.join(dim,\"customer\").groupBy(\"region\").agg(F.sum(\"amount\").alias(\"total\"))",
+    "rows": [
+      [
+        "East",
+        450
+      ],
+      [
+        "West",
+        125
+      ]
+    ],
+    "title": "Calculate region totals for matched transactions"
+  },
+  {
+    "id": "117",
+    "expr": "tx.groupBy(\"customer\").agg(F.countDistinct(\"amount\").alias(\"n\")).filter(\"n=1\").select(\"customer\")",
+    "rows": [],
+    "title": "Find customers with exactly one distinct amount excluding NULL"
+  },
+  {
+    "id": "118",
+    "expr": "tx.groupBy(\"customer\").agg(F.sort_array(F.collect_set(\"amount\")).alias(\"values\"))",
+    "rows": [
+      [
+        "A",
+        [
+          50,
+          200
+        ]
+      ],
+      [
+        "B",
+        [
+          25,
+          100
+        ]
+      ],
+      [
+        "C",
+        []
+      ]
+    ],
+    "title": "List distinct amounts in sorted arrays"
+  },
+  {
+    "id": "119",
+    "expr": "tx.groupBy(\"customer\",\"status\").count()",
+    "rows": [
+      [
+        "A",
+        "OK",
+        2
+      ],
+      [
+        "A",
+        "CANCELLED",
+        1
+      ],
+      [
+        "B",
+        "OK",
+        2
+      ],
+      [
+        "C",
+        "OK",
+        1
+      ]
+    ],
+    "title": "Count transactions by customer and success status"
+  },
+  {
+    "id": "120",
+    "expr": "tx.join(dim,\"customer\").rollup(\"region\").agg(F.sum(\"amount\").alias(\"total\"))",
+    "rows": [
+      [
+        "East",
+        450
+      ],
+      [
+        "West",
+        125
+      ],
+      [
+        null,
+        575
+      ]
+    ],
+    "title": "Compute grand total and regional subtotals"
+  }
+]
