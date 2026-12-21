@@ -40,3 +40,25 @@ Costs depend on orchestration runs, data movement, IR type and other services. A
 - https://learn.microsoft.com/en-us/azure/data-factory/continuous-integration-deployment
 - https://learn.microsoft.com/en-us/azure/data-factory/monitor-data-factory
 [Next: labs](05-adf-hands-on-projects.md)
+
+## 7. Capacity and performance: deeper checks
+Pipeline concurrency limits simultaneous runs of a pipeline. ForEach batchCount limits concurrent iterations. Copy parallelCopies limits parallel copy work where supported. These are distinct. Example: 5 runs * 10 concurrent items can issue roughly 50 copies before other limits; cap total source pressure. Check queue time before increasing compute. For Data Flow inspect cluster startup, transformation stage time, skew, shuffle and sink write time. Tune partitioning only when measured imbalance justifies it. Avoid unnecessary debug cluster uptime.
+## 8. Authentication and network layers
+System-assigned identity belongs to one factory; user-assigned identity is a separate reusable Azure resource. Service principal uses application credentials or federation where supported. RBAC for authoring a factory does not automatically grant data-plane access. A private endpoint for ADF access is different from a managed private endpoint used by managed VNet IR to reach a data store. Verify endpoint approval, DNS, identity, connector support and firewall. Store environment-specific secrets in Key Vault, not pipeline JSON.
+## 9. Operational monitoring example
+In Log Analytics, with resource-specific ADF pipeline logs enabled, an illustrative query:
+```kusto
+ADFPipelineRun
+| where TimeGenerated > ago(24h)
+| where Status == "Failed"
+| project TimeGenerated, PipelineName, RunId, Status
+| order by TimeGenerated desc
+```
+Check actual workspace schema before use. Azure Monitor alerts can invoke action groups. A failure notification is not recovery: assign ownership, runbook and escalation. Track SLA (deadline), freshness, error rate and cost per batch.
+## 10. Deployment checklist
+Validate factory definitions in CI; package ARM templates; deploy with environment parameter overrides and a least-privilege deployment identity. Maintain matching IR names/types/subtypes across environments as required by ADF. Use pre/post deployment scripts to manage changed triggers and deleted definitions. Test linked services, run synthetic smoke copy, compare expected counts, then enable intended triggers. Version the Databricks code separately. Never copy production credentials or customer data into QA. Use infrastructure as code for surrounding resources. Rollback restores configuration, not business data; use separate recovery plan.
+## 11. High availability and disaster recovery
+HA keeps service available during component failure; DR restores service after a larger outage. RPO is acceptable data loss measured in time; RTO is acceptable recovery time. Multiple SHIR nodes reduce host failure risk. Keep factory artifacts in Git, provision recovery network and identities, protect checkpoints and storage, test failover and prevent both regions from writing the same batch. ADF service-managed recovery does not recover your SHIR hosts or source/sink data for you.
+Sources: https://learn.microsoft.com/en-us/azure/data-factory/pipelines-disaster-recovery
+https://learn.microsoft.com/en-us/azure/data-factory/continuous-integration-deployment
+https://learn.microsoft.com/en-us/azure/data-factory/copy-activity-performance-troubleshooting
