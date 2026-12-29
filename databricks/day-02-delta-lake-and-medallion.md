@@ -6,6 +6,10 @@ Prerequisite: [Day 01 — Databricks fundamentals](day-01-fundamentals-and-archi
 
 We will use a single banking example throughout. Do not start with MERGE or SCD2 until you understand why plain files are not enough. All data and incidents are synthetic. Code is intended for an authorized training workspace; it has not been executed in Databricks.
 
+## How to study this edition
+
+Read the beginner walkthrough before the SQL. Predict the intermediate results. Study implementation next and production limitations last. The original 42 sections are preserved.
+
 ## Learning path
 
 | Level | Topic | Question |
@@ -100,6 +104,17 @@ Delta is not a replacement for ADLS. ADLS stores the files; Delta defines how a 
 
 ## 4. The transaction log: _delta_log
 
+### Beginner walkthrough — Follow the files
+
+| Step | Physical files | Current snapshot |
+|---|---|---|
+| Initial commit | A, B | A, B |
+| Prepare C | A, B, C | A, B |
+| Commit replacement | A, B, C | A, C |
+
+B still exists but is no longer active. A reader follows the log rather than reading every Parquet file. Old snapshots may still need B.
+
+
 Imagine version 0 of the table refers to files A and B.
 
 A new write replaces file B with file C. Delta commits metadata indicating that B is no longer part of the current snapshot and C is now active.
@@ -141,6 +156,11 @@ After many commits, reconstructing state from every JSON log entry would be inef
 A Delta log checkpoint is **not** a Structured Streaming checkpoint. The first describes table state; the second records a stream's processing progress. Day 3 covers streaming checkpoints.
 
 ## 5. ACID — four guarantees
+
+### Beginner walkthrough — Before and after commit
+
+If the writer fails before commit, readers see the old snapshot. If it fails after commit, readers may already see the new snapshot. A failed notebook does not prove no data was written. ACID does not prevent duplicate business events.
+
 
 Imagine a write changes transaction 102 and adds transaction 104.
 
@@ -318,6 +338,13 @@ A logical delete does not mean every physical copy of the data disappears immedi
 
 ## 12. MERGE INTO — the most important transformation
 
+### Beginner walkthrough — Predict the output first
+
+Start with 101=100, 102=200, 103=300. Update 102 to 250 (total 650), delete 103 (total 350), insert 104=500 (total 850). These are logical teaching steps, not separately committed writes.
+
+Read ON first (find the key), WHEN next (choose the action), then SET or VALUES (write the values).
+
+
 MERGE compares source and target using a matching condition. It can update existing records, insert missing records and delete matching records based on explicit rules.
 
 First create a source view:
@@ -418,6 +445,16 @@ Use SQL MERGE if your compute does not support the required Python API. Do not a
 
 ## 13. Duplicate records before MERGE
 
+### Beginner walkthrough — Window output
+
+| ID | Seq | Amount | row_number | Keep? |
+|---|---|---|---|---|
+| 102 | 3 | 270 | 1 | Yes |
+| 102 | 2 | 250 | 2 | No |
+
+PARTITION BY groups the key. ORDER BY DESC places the newer event first. Filter rn=1. Do not discard intermediate events needed for history.
+
+
 Imagine source contains two updates to transaction 102:
 
 | Key | Amount | Sequence |
@@ -458,6 +495,44 @@ Example: target contains 101, 102 and 104. Incoming incremental batch contains o
 **Interview trap:** Never apply unrestricted WHEN NOT MATCHED BY SOURCE THEN DELETE to a partial incremental change batch.
 
 ## 15. Production-safe replay with tombstones
+
+### A. Beginner — Why do deleted records return?
+
+Forget SQL. Follow transaction 103 over three days.
+
+| Day | Incoming event | Sequence |
+|---|---|---|
+| Monday | Insert $300 | 1 |
+| Tuesday | Delete | 2 |
+| Wednesday | Replay Monday's insert | 1 |
+
+| Day | Normal hard-delete target | Tombstone target |
+|---|---|---|
+| Monday | 103, $300, seq 1 | 103, $300, seq 1, false |
+| Tuesday | Empty | 103, NULL, seq 2, true |
+| Wednesday | Wrong: 103 comes back | Correct: still deleted |
+
+The hard delete removes the sequence information. The replay finds no target key and inserts it. A tombstone remembers the key, latest sequence and deletion flag. The old insert matches the marker, but 1 > 2 is false, so no update occurs.
+
+### B. Implementation — What each line means
+
+| SQL fragment | Meaning |
+|---|---|
+| ON t.transaction_id = s.transaction_id | Match even deleted keys |
+| s.change_seq > t.change_seq | Accept only newer events |
+| CASE WHEN s.op = 'D' THEN NULL | Clear optional business values |
+| t.change_seq = s.change_seq | Remember the latest sequence |
+| t.is_deleted = (s.op = 'D') | True for delete, false for insert/update |
+| WHEN NOT MATCHED INSERT | Store new keys, even deletion markers |
+
+If DELETE seq 2 arrives first, insert a marker anyway. When INSERT seq 1 arrives later, ignore it. If a legitimate INSERT seq 3 arrives and reuse is allowed, reactivate the row.
+
+### C. Production — Consumer view and recovery
+
+Keep tombstones in the MERGE matching target. Exclude them only when presenting active records to consumers. Preserve ordering metadata for the replay horizon.
+
+Self-check: marker seq 5, incoming seq 3? Ignore. New seq 7? Apply if valid. Unknown key with DELETE? Store marker. The complete implementation below assumes valid full-image events and reliable ordering.
+
 
 Idempotency means repeated processing does not produce unintended additional business effects. To handle out-of-order CDC after a deletion, retain the latest source sequence with a deletion marker (tombstone).
 
@@ -722,6 +797,11 @@ Delta history is not a backup strategy. Define independent backup/recovery and r
 
 ## 24. Change Data Feed (CDF)
 
+### Beginner walkthrough — CDC at two layers
+
+An amount changes from 100 to 150. A normal current-state read returns 150. CDF can return both the before-image (100) and after-image (150). SQL source CDC ordering and Delta CDF commit versions are different checkpoints.
+
+
 You learned SQL Server CDC in ADF. Delta CDF is a similar idea at a different layer: it exposes changes made to a Delta table.
 
 ```mermaid
@@ -954,6 +1034,66 @@ We must prepare two logical source rows for a changed existing customer: one mat
 
 ## 32. SCD2 guided single-MERGE implementation
 
+### A. Beginner — Why normal MERGE fails
+
+| ID | City | From | To | Current |
+|---|---|---|---|---|
+| C1 | OH | Jan 1 | NULL | true |
+
+Incoming C1 NY Jun 1. We must close OH and insert NY. Normal MERGE matches C1 and updates the old record, but that source row cannot execute the unmatched insert branch. We would have no current record. Separate independently committed UPDATE and INSERT also have a failure window.
+
+### B. Implementation — Two logical source rows
+
+| merge_key | Actual customer_id | City | Purpose |
+|---|---|---|---|
+| C1 | C1 | NY | Close OH |
+| NULL | C1 | NY | Insert NY |
+
+Only the temporary merge_key is NULL. Actual customer_id stays C1. SQL ordinary equality with NULL is UNKNOWN, so the second row cannot match.
+
+```mermaid
+flowchart TD
+ S["C1 NY Jun 1"] --> A["merge_key C1"]
+ S --> B["merge_key NULL"]
+ A --> C["MATCHED: close OH"]
+ B --> D["NOT MATCHED: insert NY"]
+ C --> E["Atomic MERGE commit"]
+ D --> E
+```
+
+The first SELECT gives every input a normal key. The second SELECT generates an extra NULL-key row only when an existing customer's tracked city changes with a newer effective date. UNION ALL combines them.
+
+| Scenario | First SELECT | Second SELECT | Outcome |
+|---|---|---|---|
+| C1 OH to NY | C1 | NULL | Close + insert |
+| C2 unchanged TX | C2 | No row | No change |
+| C3 new CA | C3 | No row | Insert |
+
+| SQL fragment | Meaning |
+|---|---|
+| ON t.customer_id = s.merge_key AND t.is_current | Match only current version |
+| NOT (s.city <=> t.city) | Attribute changed, including NULL transitions |
+| s.effective_from > t.effective_from | Newer date |
+| effective_to = s.effective_from | End old interval |
+| is_current = false | Mark historical |
+| WHEN NOT MATCHED INSERT | Add new version |
+| VALUES (s.customer_id, ...) | Insert C1, never NULL merge_key |
+
+Null-safe equality compares NULL with NULL as true, and NULL with a value as false. Negating it detects changes.
+
+### C. Production — Replay and validation
+
+After success the current row is NY Jun 1. Rebuild staging on replay: first SELECT returns C1; second SELECT returns nothing because city and date are unchanged. The remaining matched row does nothing. Do not reuse frozen staging rows.
+
+An older conflicting PA event effective March 1 needs historical repair, not closing NY in March. The validation SELECT below identifies this example; your notebook must explicitly stop or redirect it. It is not a complete historical-correction detector.
+
+Validation: false and true current flags become 0 and 1; SUM=1. LEAD gives OH's next start Jun 1. OH ends Jun 1, so no overlap. If OH ended Aug 1, the overlap query detects it.
+
+Self-check: Why is customer_id not NULL? INSERT uses s.customer_id. Why regenerate staging? To prevent duplicate versions after replay. Why one MERGE? Atomic commit.
+
+Now read the complete SQL.
+
+
 Scope: one full-image, chronologically newer change per customer per batch, non-null customer keys, deterministic effective dates, serialized dimension writer. Backdated and multiple changes per key require separate history logic in section 33. Use a fresh training table.
 
 ```sql
@@ -1112,6 +1252,20 @@ Databricks declarative CDC features can implement supported SCD processing with 
 # Level 7 — Hands-on production project
 
 ## 34. Build Bronze, Silver and Gold across two batches
+
+### Beginner walkthrough — Predict before executing
+
+| Stage | B001 | B002 |
+|---|---|---|
+| Raw | 3 | 5 |
+| Accepted | 3 | 4 |
+| Rejected | 0 | 1 |
+| After dedup | 3 | 3 |
+| Active keys | 101,102,103 | 101,102,104 |
+| Gold total | 600 | 850 |
+
+Run A and B once. Run C through G for each batch, inspecting intermediate outputs. Step H tests replay without reinserting Bronze seed records.
+
 
 This is the practical continuation of Day 1. Use a fresh authorized training schema. It needs only SQL and synthetic data. No external storage, live credentials or classic cluster is required for this exercise.
 
