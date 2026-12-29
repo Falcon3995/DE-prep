@@ -4,6 +4,10 @@
 
 This lesson assumes you know basic SQL and have seen ADF Copy Activity. You do not need to know Databricks. We start with a small business problem, then introduce one component at a time. Spark tuning, Delta internals, streaming and detailed security are covered on later days.
 
+## How to study this revised edition
+
+Read the beginner walkthrough before technical definitions. Predict intermediate results before executing code. For difficult architecture, parameterization and security topics, study A (beginner), B (implementation) and C (production) in that order. Keep the production details for a second pass if needed. All original numbered sections and examples remain.
+
 ## Learning route
 
 | Level | Learn | Outcome |
@@ -21,6 +25,20 @@ All examples are synthetic. Production stories are hypothetical interview exerci
 # Level 1 — Why Databricks exists
 
 ## 1. Start with a business problem
+
+### Beginner — Follow a single record
+ADF moves transaction 101 from the source to ADLS. At this point its amount and status are unchanged. Databricks reads the stored record and applies the business rule. A reporting tool reads the resulting summary.
+
+| Stage | What happens to transaction 103 (FAILED)? |
+|---|---|
+| Source | Exists |
+| ADF Copy | Copied to raw storage |
+| ADLS raw | Retained as received |
+| Databricks filter | Excluded from successful transactions |
+| Report | Does not contribute to successful totals |
+
+Copying and transforming are different responsibilities. Keeping the raw record allows investigation later.
+
 
 Imagine a bank receives transaction files every day. ADF copies them from a Linux edge node or SQL Server into ADLS Gen2.
 
@@ -58,6 +76,20 @@ flowchart LR
 
 ## 2. What is Databricks? How is it different from Spark?
 
+### Beginner — Connect this to Hadoop
+In a traditional Hadoop environment, you might submit PySpark to YARN and store data in HDFS. In an Azure lakehouse, Databricks supplies a managed development and execution platform, while ADLS can supply durable storage. This is a conceptual comparison, not an exact one-to-one mapping.
+
+| Familiar concept | Azure Databricks equivalent or related component |
+|---|---|
+| PySpark application | PySpark notebook or Python task |
+| Cluster resources | Supported Databricks compute |
+| HDFS | ADLS cloud storage in this architecture |
+| Hive-style named tables | Governed tables, often with Unity Catalog |
+| External scheduler | Databricks Jobs or ADF orchestration |
+
+You do not need to relearn PySpark just because you move to Databricks.
+
+
 Apache Spark is a distributed processing engine. It can divide a large data processing task across several machines.
 
 Databricks is a managed data and AI platform. It provides Spark-based processing, SQL, notebooks, compute management, scheduled workloads, governance and other capabilities.
@@ -82,6 +114,12 @@ The analogy is simplified. Databricks includes more than Spark, including Photon
 **Checkpoint:** Databricks is not another programming language. PySpark and SQL are languages/APIs you can use inside it.
 
 ## 3. Data warehouse versus data lake versus lakehouse
+
+### Beginner — One file, three ways to use it
+Imagine a CSV arrives with customer transactions. A lake can retain the CSV. A warehouse can load structured rows for reporting. A lakehouse can retain raw files and expose governed transactional tables on lake storage. These are design patterns, not exclusive categories.
+
+**Check:** Does moving a CSV into ADLS automatically create a lakehouse? No. Table management and governance are additional capabilities.
+
 
 First understand storage.
 
@@ -108,6 +146,25 @@ A folder of Parquet files alone is not the same as a Delta table. Delta adds tra
 # Level 2 — Find your way around Databricks
 
 ## 4. Account, workspace and metastore
+
+### A. Beginner — Separate the office from the library
+A workspace is where you work; the catalog namespace is where you find governed data. Two people can work in different workspaces while accessing the same authorized table.
+
+```text
+Workspace: DEV
+  Notebook: TransformTransactions
+Data namespace:
+  training (catalog)
+    banking (schema)
+      transactions (table)
+```
+
+### B. Implementation — Read a three-part name
+In training.banking.transactions, training is the catalog, banking is the schema, transactions is the table. This resembles a database namespace, not a literal folder path.
+
+### C. Production — Why separate DEV and PROD?
+The developer should test with approved non-production data. The production job should use its own permitted identity and configuration. Workspace separation alone does not guarantee data isolation; catalog bindings and grants matter.
+
 
 Imagine a company with two engineering teams. They need a shared platform but separate development environments.
 
@@ -145,6 +202,10 @@ training is the catalog. banking is the schema. transactions is the table. You w
 
 ## 5. Workspace navigation
 
+### Beginner — Where do I click?
+If you want to edit code, go to Workspace. If you need execution resources, go to Compute where available. If you want to find a table, go to Catalog. If you want to schedule work, go to Jobs. Do not search ADLS for notebook source code simply because your notebook reads ADLS.
+
+
 Open an approved Databricks workspace. In the left navigation, find the areas for Workspace, Compute (if available), Catalog, Jobs and SQL. Labels and visibility depend on your workspace edition and permissions.
 
 | Area | What you use it for |
@@ -176,6 +237,12 @@ ADLS/
 The first tree is code. The second is business data.
 
 ## 6. Your first notebook
+
+### Beginner — What happens when a cell runs?
+A notebook cell is an instruction, not a separate machine. Running print produces text. Running createDataFrame creates a Spark DataFrame. Running display requests a result. A later cell can use an earlier variable in the same session; a new job should initialize its own inputs.
+
+For the example below, filtering SUCCESS keeps IDs 101, 102, 104 and 105. Grouping C1 combines 100+200+500=800. Grouping C2 gives 400. Predict these outputs before running the SQL.
+
 
 Create a Python notebook in an authorized workspace. Select supported compute. In Free Edition, use the available serverless notebook compute instead of trying to create a classic cluster.
 
@@ -238,6 +305,12 @@ Expected output: C1 = 800 and C2 = 400. The temporary view is session-scoped, no
 
 ## 7. What is compute?
 
+### Beginner — Code without compute is just text
+Imagine saving a Python script on your laptop but never running it. The file exists; the calculation has not happened. Databricks notebooks are similar. Compute provides execution resources. Cloud storage holds durable input and output independently of those resources.
+
+**Check:** If compute stops after a successful durable table write, is that table erased? No.
+
+
 A notebook stores instructions. Compute supplies CPU, memory and execution services to run them.
 
 A cluster is a group of machines working together. Classic Spark compute commonly has a driver and one or more workers. Some configurations use a single node.
@@ -259,6 +332,22 @@ The diagram is a logical classic Spark model. Serverless hides much of the under
 
 ## 8. Driver, workers, executors and tasks
 
+### A. Beginner — Driver, worker, executor and task
+Imagine 12 equal boxes must be counted. A supervisor assigns work; three workers have four available work slots each. The supervisor is analogous to the driver, the machines to workers, the execution processes to executors, and the counting assignments to tasks.
+
+| Stage tasks | Available slots | Idealized waves |
+|---|---:|---:|
+| 6 | 12 | 1, with spare slots |
+| 12 | 12 | 1 |
+| 24 | 12 | 2 |
+
+### B. Implementation — Follow a groupBy
+Workers can calculate partial totals for partitions. A shuffle may move data so related customer keys are grouped. The driver coordinates the work. It does not need to hold every transaction in its own memory for a distributed aggregate.
+
+### C. Production — Why driver OOM can occur
+If a developer collects a huge DataFrame into Python, the result can exceed driver memory. Adding workers does not automatically enlarge driver memory. Inspect the actual failure and avoid unbounded driver collections.
+
+
 A driver plans and coordinates Spark work. A worker is a machine that can host execution processes. An executor executes tasks and can hold intermediate data in memory or on disk. A task processes one unit of work, typically a partition within a stage.
 
 Example: a classic compute resource has one driver and three workers. For a simplified calculation, assume each worker has four available task slots. The theoretical capacity is 12 concurrent tasks. Actual concurrency depends on resources, configuration and stage partitions.
@@ -275,6 +364,23 @@ display(transactions.limit(5))
 Avoid collect() or toPandas() on unbounded large results. Use distributed transformations instead. Day 4 teaches the Spark UI and memory troubleshooting.
 
 ## 9. Control plane versus compute plane
+
+### A. Beginner — Management versus execution
+Think of ordering food: the ordering system accepts and coordinates the request; the kitchen performs the work. In this analogy, the ordering system is the control plane, the kitchen is the compute plane.
+
+| Action | Main responsibility |
+|---|---|
+| Submit a job | Management/orchestration |
+| Schedule its tasks | Coordination |
+| Read ADLS and execute Spark transformations | Compute |
+| Persist results | Authorized storage, written by compute |
+
+### B. Architecture — Where are the machines?
+Classic compute runs in customer-subscription infrastructure. Serverless compute is managed by Databricks. These are alternative execution models, not two consecutive stages that every job must pass through.
+
+### C. Production — Troubleshoot by layer
+A failure submitting a job differs from a failure reading an ADLS file during execution. Identify whether the error concerns management, provisioning, runtime code, storage permissions or network connectivity. Do not assume data placement or security guarantees solely from the plane name.
+
 
 First separate management from execution.
 
@@ -299,6 +405,10 @@ Do not say that data never leaves a compute plane or that the control plane stor
 
 ## 10. Follow one notebook execution
 
+### Beginner — Predict when the work happens
+Consider df = spark.read.parquet(path), filtered = df.filter("amount > 100"), then filtered.write.saveAsTable(target). Spark can access metadata while constructing the DataFrame, but distributed transformations are generally lazy. The write action triggers required data processing. A variable named filtered is not a durable output table.
+
+
 | Frame | What happens |
 |---|---|
 | 1 | Engineer opens a notebook |
@@ -316,6 +426,24 @@ Notebook results and process memory are not your durable business data store. Pe
 # Level 4 — Choose suitable compute
 
 ## 11. All-purpose compute versus job compute
+
+### A. Beginner — Choose by purpose
+You are testing code at 2 PM: interactive compute. The bank runs a daily pipeline at 1 AM: job compute or supported serverless job compute. Power BI needs SQL: SQL warehouse.
+
+### B. Implementation — Trace the nightly job
+```mermaid
+flowchart LR
+ A["1 AM schedule"] --> J["Databricks Job"]
+ J --> T["Notebook task"]
+ T --> C["Configured job compute"]
+ C --> S["Read and write durable tables"]
+```
+
+The Job is the schedule and task definition, not a machine. Compute executes the task. A Spark job is a different lower-level execution concept.
+
+### C. Production — Why not share everything?
+An interactive developer can consume resources while production needs predictable completion. Dedicated workload compute or supported serverless options may improve isolation. Compare actual cost, startup time and workload requirements.
+
 
 Consider two situations.
 
@@ -342,6 +470,12 @@ Day 3 teaches job tasks, dependencies, retries and repair runs.
 
 ## 12. Classic versus serverless
 
+### Beginner — Two ways to obtain compute
+With classic compute, an approved configuration may specify instance types, worker limits and runtime. With serverless, the platform abstracts much of this infrastructure. Both execute workloads, and both require compatible features and authorization. Serverless does not mean there are no servers or no cost.
+
+**Check:** Must you create a classic cluster to use a Free Edition notebook? No.
+
+
 Classic compute gives administrators more direct control over supported instance types, runtime, networking and configuration. Serverless compute abstracts much of the provisioning and management.
 
 | Question | Classic | Serverless |
@@ -358,6 +492,10 @@ Databricks Free Edition uses serverless compute and quotas. It cannot reproduce 
 
 ## 13. Single-node versus multi-node
 
+### Beginner — Small versus distributed work
+A tiny five-row lab does not need a large multi-node configuration. A large shuffle-heavy join may require more resources. More nodes are not automatically faster: distributing work adds coordination and communication. Measure representative workloads.
+
+
 A single-node compute resource runs supported work on one node. Multi-node compute distributes work over a driver and workers.
 
 Example: 500 rows for a tutorial can fit on a small compute resource. A 1 TB join may benefit from distributed workers, depending on data, storage and transformations.
@@ -367,6 +505,10 @@ Do not select compute based solely on the number of rows. Row width, shuffle vol
 For classic compute, choose a supported single-node configuration only for appropriate small or non-distributed work. Serverless may choose infrastructure on your behalf.
 
 ## 14. Autoscaling and auto-termination
+
+### Beginner — Scaling is not termination
+At 1 PM work begins with two workers. During the workload it may scale toward six workers. After demand falls it may scale down. Once eligible compute is idle for the configured period it can terminate. Scaling changes capacity while running; termination stops eligible compute. Neither deletes durable tables.
+
 
 Autoscaling changes available worker capacity within supported limits when demand changes. Auto-termination stops eligible idle compute after a configured period.
 
@@ -391,6 +533,10 @@ For production jobs, use the lifecycle appropriate to the workload. Do not keep 
 
 ## 15. Databricks Runtime (DBR)
 
+### Beginner — Runtime is the software environment
+Think of two machines running different Python and Spark versions. Code working on one can fail on the other because a library or feature differs. A Databricks Runtime packages a supported software stack. An LTS version is a candidate baseline, not an automatic guarantee of compatibility. Test upgrades.
+
+
 A runtime is a tested software environment containing Spark and supporting components/libraries. Different runtime versions can have different features and compatibility.
 
 A Long Term Support (LTS) release is often a sensible baseline for classic production workloads. Check supported features and lifecycle before selecting a version. Serverless uses managed environments rather than exposing all classic DBR configuration choices.
@@ -408,6 +554,16 @@ print(spark.version)
 These show Python and Spark versions. They are not a complete description of the Databricks runtime. Inspect the configured compute/environment as well.
 
 ## 16. Compute access modes and policies
+
+### Beginner — Three independent permissions
+| Question | Control |
+|---|---|
+| May I create or attach to compute? | Compute permissions |
+| What configuration may I select? | Compute policy and supported access mode |
+| May I read customer data? | Data privileges and authorized storage access |
+
+An engineer can have permission to run a notebook without permission to read a governed table. A compute policy does not grant storage access.
+
 
 Now that you know compute, ask who may use it.
 
@@ -437,6 +593,10 @@ Free Edition is serverless-only; do not try to recreate these controls there or 
 
 ## 17. SQL warehouses
 
+### Beginner — A warehouse is compute, not a table
+A Power BI query asks for the sum of amount. A SQL warehouse runs the query against the authorized table and returns the result. Stopping the warehouse does not delete the table. Do not confuse SQL warehouse compute with the data warehouse architectural pattern.
+
+
 A SQL warehouse is compute designed to execute SQL workloads, including analytical queries and BI connections. It is not the location where the table's business data is stored.
 
 ```mermaid
@@ -453,6 +613,26 @@ Use SQL warehouses for SQL analytics where appropriate. Choose supported warehou
 # Level 5 — Make notebooks reusable
 
 ## 18. Notebook widgets and parameters
+
+### A. Beginner — Why parameterize?
+Without parameters, today's code might contain a hardcoded date. Tomorrow someone must edit and redeploy the notebook. Instead, let the pipeline provide the business date. This also supports replaying a previous date.
+
+### B. Implementation — Follow the exact value
+| Step | Where | Name | Value |
+|---|---|---|---|
+| 1 | ADF Pipeline Parameters | p_batchDate | 2026-12-24 |
+| 2 | Notebook Activity Base parameters | batch_date | @pipeline().parameters.p_batchDate |
+| 3 | Notebook widget | batch_date | 2026-12-24 |
+| 4 | Python variable | batch_date | 2026-12-24 |
+| 5 | Resolved folder | target_folder | transactions/2026-12-24 |
+
+The activity explicitly maps the pipeline parameter to the notebook parameter. The notebook widget name must match the activity's parameter name. The Python variable receives the widget string; it does not automatically receive an ADF variable.
+
+Change only p_batchDate to 2026-12-25. The notebook receives 2026-12-25 and resolves transactions/2026-12-25 without changing the transformation code.
+
+### C. Production — Validate before writing
+An invalid date should fail before a write. A historical rerun must reuse the intended business date, not the machine's current date. The parameter specifies what to process; it does not prove the batch has successfully completed. Persist checkpoints separately.
+
 
 This is similar to ADF parameterization.
 
@@ -511,6 +691,21 @@ A business date must be explicit for historical reruns. Do not use the current e
 
 ## 19. Notebook-to-notebook communication
 
+### A. Beginner — Pass instructions, not millions of rows
+Notebook A validates a batch. Notebook B transforms it. A can return a small status or identifier such as OK or B001. For actual data, persist a governed table and let B read it.
+
+### B. Implementation — Distinguish the mechanisms
+| Mechanism | What it does |
+|---|---|
+| Python import | Reuse functions from a code module |
+| %run | Execute another notebook inline |
+| dbutils.notebook.run | Invoke a notebook run and return a small string |
+| Job task dependency | Orchestrate separate tasks explicitly |
+
+### C. Production
+A returned OK string is not proof that all business records were written correctly. Verify durable outputs. Prefer explicit task dependencies and reusable tested functions for complex pipelines.
+
+
 Imagine one notebook validates incoming files and another transforms them.
 
 You can organize reusable functions into Python modules, use notebook task dependencies in Jobs, or invoke another notebook with supported notebook workflow utilities.
@@ -566,6 +761,10 @@ Do not pass millions of records as notebook parameters. Write data to a durable 
 
 ## 20. Libraries and dependencies
 
+### Beginner — Why libraries fail
+A notebook imports a package during development. Production uses another environment without that package, so the import fails. Pin approved dependencies and configure them in the production environment too. A successful installation in one interactive session does not establish that every future job has the package.
+
+
 A library is reusable code that adds functionality. Examples include Python packages for parsing or validation.
 
 Databricks Runtime already includes many libraries. In supported notebooks, notebook-scoped installation can use %pip. For example:
@@ -596,6 +795,10 @@ A library that works on your laptop might not work on the selected Databricks co
 
 ## 21. Storage is separate from compute
 
+### Beginner — Same file, different identity
+ADF writes raw/transactions/file.parquet. Databricks tries reading it. ADF's success only proves ADF had suitable access. Databricks must have its own approved identity, data privileges and network route. Storage remains separate from compute.
+
+
 Your earlier ADF lab wrote a Parquet file to ADLS. Databricks could read the same file if the workspace has authorized connectivity and permissions.
 
 ```mermaid
@@ -608,6 +811,12 @@ flowchart LR
 ADF's successful write does not automatically grant Databricks permission to read. They can use different identities.
 
 ## 22. ABFS and ABFSS paths
+
+### Beginner — Read the URI like an address
+In abfss://raw@adfdetraining2026.dfs.core.windows.net/states/usa_states.parquet, raw identifies the container, adfdetraining2026 identifies the account, and states/usa_states.parquet identifies the file. The URI says where to go; credentials and permissions decide whether access is allowed.
+
+A path typo can cause a missing-file error even if authentication is correct. Verify the real path before changing security settings.
+
 
 ABFS is an Azure Blob File System driver used to access ADLS Gen2. ABFSS specifies the secure scheme using TLS.
 
@@ -638,6 +847,50 @@ display(df.limit(5))
 A correct URL alone does not grant access. The storage identity, Unity Catalog permissions and approved network path must permit the operation. Do not run against an expired sandbox or unauthorized company data.
 
 ## 23. Unity Catalog — basic storage access
+
+### A. Beginner — Why all these objects?
+ADF has placed a file in ADLS. We want Databricks to read it without putting account keys inside notebooks. First distinguish four questions: which identity accesses Azure, how Databricks represents it, which storage path is authorized, and which governed file name the engineer uses.
+
+| Object | Simple role |
+|---|---|
+| Access connector / managed identity | Who accesses Azure storage |
+| Storage credential | Unity Catalog representation of authorized identity |
+| External location | Which cloud path is associated with the credential |
+| External volume | Governed file access under a catalog and schema |
+
+### B. Implementation — Follow a concrete example
+Assume an administrator has approved these illustrative objects:
+
+| Layer | Example |
+|---|---|
+| Azure access connector | ac-training |
+| Storage credential | cred_training |
+| External location | loc_raw_transactions |
+| Azure path | abfss://raw@mystorage.dfs.core.windows.net/transactions/ |
+| External volume | training.banking.landing |
+| Notebook file path | /Volumes/training/banking/landing/file.parquet |
+
+The engineer reads the volume path. Unity Catalog checks the required user/job privileges. The external location associates the authorized storage path with the credential. The configured managed identity must have appropriate Azure data access. The network must also allow the connection. The volume does not copy the underlying file.
+
+```mermaid
+flowchart TD
+ A["Notebook: read /Volumes/.../file.parquet"] --> B["Unity Catalog checks privileges"]
+ B --> C["Volume maps governed files"]
+ C --> D["External location: path + credential"]
+ D --> E["Managed identity accesses Azure storage"]
+ E --> F["ADLS file"]
+```
+
+### C. Production — Find the failing layer
+| Symptom | Investigate |
+|---|---|
+| Volume permission denied | User/job UC grants and parent namespace privileges |
+| Azure storage authorization error | Actual storage identity and scoped Azure permissions |
+| Connection timeout | Network, DNS, firewall and endpoint configuration |
+| File not found | Actual volume mapping, directory and filename |
+
+These are investigation starting points, not guaranteed root causes. Do not grant broad permissions or disable firewalls to make a test pass. The full administrator setup below requires an authorized Azure environment.
+
 
 Unity Catalog gives the platform a governed way to manage tables, files, privileges and related metadata.
 
@@ -695,6 +948,10 @@ The volume path resolves through Unity Catalog. The path is not another copy of 
 
 ## 24. Volumes, tables, DBFS and local disk
 
+### Beginner — Choose the right place
+A Python helper belongs in a workspace/Git file. A raw CSV can belong in a governed volume. A structured transaction dataset can belong in a table. A disposable scratch file may use local disk. Legacy DBFS mounts may appear in older projects, but are not the preferred new design. Stopping compute can remove local process state, not committed durable data.
+
+
 A table represents structured data with metadata. A volume provides governed access to files. A workspace file stores code or supported small assets. Driver-local storage is temporary.
 
 | Storage option | Example | Use |
@@ -715,6 +972,20 @@ Driver-local files can disappear when compute stops and are not a reliable share
 # Level 7 — Hands-on project and production stories
 
 ## 25. Project — Banking transaction summary
+
+### Beginner — Predict every intermediate result
+| Step | Expected result |
+|---|---|
+| Create input | 5 transactions |
+| Filter SUCCESS | 101, 102, 104, 105 |
+| Group C1 | 100 + 200 + 500 = 800 |
+| Group C2 | 400 |
+| Add business date | Two rows with the supplied date |
+| Write table | Two persisted rows |
+| Validate | Total 1200, transaction count 4 |
+
+Run one cell at a time. Inspect the intermediate DataFrame using display with a small limit. The final assertions compare persisted results, not just the in-memory DataFrame.
+
 
 Goal: create data, transform it and persist a small result, then verify it. No external source, file upload, Azure subscription or Databricks classic cluster is required for the synthetic notebook exercise. It needs an authorized workspace with compatible notebook compute and table-write privileges.
 
@@ -1026,7 +1297,7 @@ Answer without notes:
 
 ## References
 
-Official documentation checked for architecture, compute configuration, storage and Free Edition limitations:
+Official documentation links for architecture, compute configuration, storage and Free Edition limitations (retained from the original lesson; this teaching revision does not independently revalidate every platform-specific claim):
 
 - [Azure Databricks high-level architecture](https://learn.microsoft.com/en-us/azure/databricks/getting-started/high-level-architecture)
 - [Azure Databricks compute configuration](https://learn.microsoft.com/en-us/azure/databricks/compute/configure)
