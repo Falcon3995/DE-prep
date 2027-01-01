@@ -18,7 +18,212 @@ Do not start with a streaming checkpoint or Kafka. Start with the file problem. 
 | 6 | Jobs and ADF | Schedule and coordinate work |
 | 7 | Banking project and incidents | Recover, validate and explain production systems |
 
-Study each level in order. First predict the results, then read the code, then study limitations. Reading alone is not mastery.
+Start with the new prerequisite lessons below, then follow the session order. First predict the results, then read the code, then study limitations. Reading alone is not mastery.
+
+# Start here — Learn Day 3 without streaming jargon
+
+**First pass: read this entire introduction before opening Level 1.** You do not need to memorize a single API. You already know ADF Copy, Spark DataFrames and Delta MERGE. We will build from those.
+
+## Lesson A — One file per day
+
+Imagine ADF copies 100 new transactions each day into the same ADLS directory. No updates or deletes yet. Just new records.
+
+```text
+raw/transactions/
+  Monday.json      100 rows
+  Tuesday.json     100 rows
+  Wednesday.json   100 rows
+```
+
+Your normal PySpark notebook contains:
+
+```python
+df = spark.read.json(landing_path)
+```
+
+landing_path is a variable containing the directory address. Spark reads the matching files available to that bounded read.
+
+| Day | Files present | New rows | Rows read |
+|---|---|---:|---:|
+| Monday | Monday | 100 | 100 |
+| Tuesday | Monday, Tuesday | 100 | 200 |
+| Wednesday | Monday, Tuesday, Wednesday | 100 | 300 |
+
+Only 300 distinct new rows arrived, but the three reads processed 600 rows in total. If each run blindly appends everything it reads, the output can also have 600 rows.
+
+We want to read only the new files, not the entire growing folder.
+
+## Lesson B — Build a manual bookmark first
+
+Suppose you keep a list of completed files on paper.
+
+| Run | Files in directory | Already processed | Read now |
+|---|---|---|---|
+| 1 | Monday | None | Monday |
+| 2 | Monday, Tuesday | Monday | Tuesday |
+| 3 | Monday, Tuesday, Wednesday | Monday, Tuesday | Wednesday |
+
+After each successful run, you remember the newly completed work. If the notebook restarts, you need the list to survive. A Python list held in memory is not enough. The progress must be saved in durable storage.
+
+That is the basic purpose of a **checkpoint**. A real streaming checkpoint is more sophisticated than our paper list: it holds progress and recovery metadata, and relevant state.
+
+**Auto Loader** is Databricks' incremental file ingestion capability. It discovers files and uses streaming progress tracking so you do not have to maintain this manual file list yourself.
+
+```mermaid
+flowchart LR
+ A["ADF copies completed files"] --> B["ADLS landing"]
+ B --> C["Auto Loader"]
+ C --> D["Bronze Delta"]
+ C <--> E["Durable checkpoint"]
+```
+
+Do not confuse the output with the checkpoint. Bronze contains transactions. The checkpoint remembers processing progress. Stopping compute does not erase either if durable storage remains intact.
+
+## Lesson C — What is a stream? What is a micro-batch?
+
+A normal batch read processes a bounded input. A streaming query is designed to process newly arriving input over time. A micro-batch is a small bounded group of newly available input processed by that query.
+
+Imagine these arrivals:
+
+| Arrival | Records |
+|---|---|
+| 10:00 | E1, E2 |
+| 10:01 | E3 |
+| 10:02 | E4, E5 |
+
+Spark might process them in three micro-batches, or group them differently depending on configuration and availability. A micro-batch is not necessarily a file, a minute or an ADF run.
+
+```mermaid
+flowchart LR
+ A["New input"] --> B["Micro-batch 0: E1 E2"]
+ B --> C["Micro-batch 1: E3"]
+ C --> D["Micro-batch 2: E4 E5"]
+```
+
+A stream does not have to run 24 hours a day. For daily ingestion, a supported AvailableNow trigger lets a query process available input and stop. Tomorrow's run resumes with the same compatible checkpoint.
+
+## Lesson D — Read the smallest possible streaming example
+
+Before Auto Loader options, separate input from output. These fragments are explanatory, not standalone runnable cells.
+
+```python
+incoming = spark.readStream
+```
+
+readStream tells Spark that input is incremental. We still have to tell Spark where the input is and how to read it.
+
+```python
+incoming = (
+    spark.readStream
+    .format("cloudFiles")
+    .option("cloudFiles.format", "json")
+    .load(landing_path)
+)
+```
+
+cloudFiles selects Auto Loader. JSON is the actual file format. The directory is the source. Real execution also needs appropriate schema configuration; Level 2 supplies it.
+
+The read definition does not start ingestion by itself. Now we define output:
+
+```python
+writer = incoming.writeStream
+```
+
+writeStream tells Spark that the output is produced incrementally. We must specify a sink, checkpoint and execution behavior. Later we will combine these pieces into runnable code.
+
+**ReadStream = how input arrives. WriteStream = how output is produced. Checkpoint = how progress survives. Trigger = when work runs.**
+
+## Lesson E — Why do we still need MERGE?
+
+Auto Loader discovers files. It does not automatically understand a bank's business rules.
+
+Monday: transaction 103 is inserted for $300. Tuesday: transaction 103 is deleted. Wednesday: a retry file arrives containing Monday's old event.
+
+| Layer | What it should do |
+|---|---|
+| Auto Loader | Discover the new retry file |
+| Bronze | Preserve the arrived raw event according to policy |
+| Silver | Recognize the older source sequence and keep 103 deleted |
+| Gold | Exclude deleted 103 from reporting |
+
+This is exactly the tombstone problem from Day 2. File-level progress and business-level replay safety are different.
+
+## Lesson F — How does a streaming query execute normal MERGE?
+
+Imagine a micro-batch contains three events E4, E5, E6. A normal batch DataFrame containing these three rows can be used with the MERGE code from Day 2. foreachBatch is the bridge: Spark invokes your function for each micro-batch and passes the bounded DataFrame and a micro-batch ID.
+
+```text
+Stream of arrivals
+    ↓
+Spark creates a micro-batch DataFrame
+    ↓
+Your function receives the DataFrame
+    ↓
+Validate → Deduplicate → MERGE into Silver
+```
+
+Do not worry about function syntax yet. First understand that the same Day 2 business transformation can be reused. If a micro-batch is retried, your MERGE must still be safe to repeat.
+
+## Lesson G — Who schedules this?
+
+ADF already has a pipeline with dependencies. Databricks Jobs has a similar orchestration purpose for Databricks workloads.
+
+| ADF | Databricks Jobs |
+|---|---|
+| Pipeline | Job |
+| Activity | Task |
+| Depends on success | Task dependency |
+| Trigger | Schedule or other supported trigger |
+| Pipeline parameter | Job/task parameter |
+
+These are analogies, not identical APIs. ADF can copy data, then start a Databricks workload. Databricks Jobs can run Bronze, Silver, Gold and validation in order. Lakeflow Spark Declarative Pipelines is a separate way of defining datasets and letting the platform manage supported dataset dependencies.
+
+## First-pass checkpoint — Can you answer these?
+
+<details><summary>Why is reading the same folder every day inefficient?</summary>
+
+The bounded read does not independently remember yesterday's completed files.
+
+</details>
+
+<details><summary>What does Auto Loader remember through the checkpoint?</summary>
+
+File ingestion and streaming progress, not the meaning of a business delete.
+
+</details>
+
+<details><summary>Does streaming require a cluster to run all day?</summary>
+
+No. A supported AvailableNow run can finish and stop.
+
+</details>
+
+<details><summary>What is foreachBatch?</summary>
+
+A bridge that invokes our function with each bounded micro-batch, allowing supported batch transformations such as MERGE.
+
+</details>
+
+<details><summary>Does an old business event in a new file get ignored automatically?</summary>
+
+Not by file tracking alone. Silver needs reliable business ordering and replay protection.
+
+</details>
+
+If these five answers make sense, continue. Study the detailed sections in the recommended order below, not in one sitting.
+
+| Session | Sections | Priority |
+|---|---|---|
+| 1: foundations | 1–7, 14–15, 10–11 | Essential |
+| 2: practical file ingestion | 8–9, 12–13, 16 | Essential |
+| 3: CDC and failures | 20–21, 31–32 | Essential |
+| 4: scheduling | 27–30 | Essential |
+| 5: state and event time | 17–19, 22 | Second pass |
+| 6: declarative pipelines | 23–26 | Second pass |
+| 7: hands-on | 33–42 | After foundations |
+
+The session order intentionally differs from the original section numbering to keep existing references stable. You can postpone Kafka, stateful deduplication and declarative CDC until ordinary Auto Loader and Jobs are clear.
+
 
 # Level 1 — Understand the ingestion problem
 
@@ -87,6 +292,9 @@ Incremental ingestion reduces repeated work but requires a durable record of pro
 A full reread can be appropriate for a small complete snapshot or controlled recovery. Incremental is not automatically correct if new events modify historical keys.
 
 ## 4. Extraction watermark versus streaming watermark
+
+**Start with what you know from ADF:** a stored extraction watermark might be yesterday's last_modified value. It tells the source query where to start next time. A streaming event-time watermark is completely different: it helps Spark decide how long to retain calculations for late events. For now, learn the extraction bookmark; defer event-time watermark details until section 17.
+
 
 A watermark can mean two different things in data engineering. Keep them separate.
 
@@ -170,6 +378,20 @@ flowchart TD
 ```
 
 ## 8. Your first cloudFiles read
+
+### Before the full code — assemble one piece at a time
+
+| Piece | Where the value comes from | What happens if it is wrong |
+|---|---|---|
+| landing | Authorized directory containing completed JSON files | Query finds wrong/no files or fails |
+| schema_location | Dedicated durable schema-tracking path | Inference/evolution may fail or use wrong metadata |
+| checkpoint | Dedicated durable query progress path | Wrong progress or unsafe replay |
+| bronze_table | Authorized catalog.schema.table | Wrong output or permission failure |
+
+First define variables. Next create incoming. Then create the writer. Finally start the writer with toTable and wait. Do not attempt to display or count the unbounded incoming DataFrame using a normal batch action.
+
+**Expected run:** first file 3 rows → Bronze 3; next file 3 rows → Bronze 6; no new files → still 6. Read the source and output blocks separately below.
+
 
 ### A. Beginner — Define the input first
 
@@ -255,6 +477,18 @@ File events can be duplicated, delayed or delivered out of order. Discovery orde
 
 ## 10. Checkpoint — the bookmark that survives compute restart
 
+### Beginner walkthrough — What survives a restart?
+
+| Time | Action | Durable result |
+|---|---|---|
+| Monday | Read B001 and successfully commit | Bronze contains E1–E3; query progress saved |
+| Monday evening | Compute terminates | Both durable outputs remain |
+| Tuesday | Same compatible query and checkpoint starts | Processes B002 |
+| Tuesday later | Same query runs again, no new arrivals | No additional source rows |
+
+A checkpoint is not just the name of the last file. It is Spark-managed metadata. Do not open it and manually change file names or offsets. If you delete the checkpoint, you remove the query's recovery information, even if Bronze still exists.
+
+
 ### A. Beginner — Watch three runs
 
 | Run | Files present | Newly processed with same checkpoint | Bronze cumulative rows |
@@ -283,6 +517,18 @@ A checkpoint is not a database backup. Protect it against lifecycle cleanup and 
 
 ## 11. Schema location versus checkpoint location
 
+### Think of three separate folders
+
+The landing folder is the mailbox. The schema folder remembers the expected shape of messages. The checkpoint remembers which work has completed. The Bronze table is the filing cabinet containing the messages themselves. These are analogies, not actual checkpoint file formats.
+
+| Problem | Look at |
+|---|---|
+| New column currency appears | Schema metadata and target schema |
+| Query repeats or skips input after restart | Checkpoint and source progress |
+| Unexpected transaction values | Bronze data and validation |
+| Need previous Delta version | Delta transaction log |
+
+
 | Directory | What it remembers |
 |---|---|
 | cloudFiles.schemaLocation | Schema inference/evolution metadata |
@@ -295,6 +541,11 @@ Imagine a file arrives with a new currency column. Schema metadata helps track t
 A single directory can be supported for both in certain configurations, but separate clearly named paths are useful for teaching and operational ownership. Do not manually edit internal metadata files.
 
 ## 12. Auto Loader schema inference and evolution
+
+### Predict the effect of an added column
+
+Assume the initial tracked schema has event_id and amount. If currency appears later, a rescue strategy may store it in _rescued_data without adding a normal currency column. An add-new-columns strategy may update inferred schema metadata and require restarting before continuing. In both cases, Silver still needs to decide whether to accept currency. The actual behavior depends on declared/inferred schema and supported options.
+
 
 ### A. Beginner — What if the vendor adds a column?
 
@@ -358,6 +609,19 @@ Avoid printing sensitive raw payloads into logs. Self-check: if 10 records have 
 
 ## 14. What is Structured Streaming?
 
+### Compare the code with familiar PySpark
+
+```python
+# Bounded read
+batch_df = spark.read.table(bronze_table)
+
+# Incremental query definition
+stream_df = spark.readStream.table(bronze_table)
+```
+
+The first represents a bounded read of the table. The second defines an incremental source. It needs a streaming writer and checkpoint to execute as a streaming query. Do not assume calling display or count works exactly like a batch DataFrame.
+
+
 ### Beginner — A table that keeps growing
 
 Imagine new bank events arrive every minute. Rather than create a separate handwritten job for every arrival, define a query once and let the engine process newly available input.
@@ -405,6 +669,15 @@ A batch ID identifies a micro-batch within a particular streaming query/checkpoi
 
 ## 16. Triggers and output modes
 
+### Separate two questions
+
+Trigger answers WHEN to process. Output mode answers WHICH results to emit. These are independent.
+
+Suppose a running count starts at C1=2, C2=1. One new C1 event arrives. The logical result changes to C1=3, C2=1. In a compatible update-mode aggregate, the changed result C1=3 may be emitted. In complete mode, both results may be emitted. Append mode is not a generic method for replacing a previously emitted aggregate; supported windowed append aggregates usually require finalization.
+
+For our raw append-only Bronze events, the simple choice is append output and AvailableNow execution. Do not start with aggregation output modes.
+
+
 ### A. Beginner — When should Spark process data?
 
 A trigger controls how a query runs.
@@ -434,6 +707,22 @@ For an unaggregated append-only event stream, append is straightforward. For a w
 Choose mode based on result semantics, not convenience. Appending every changing aggregate value to a current summary table can double-count. A foreachBatch MERGE or supported declarative materialized view may be suitable.
 
 ## 17. Event time, processing time and streaming watermark
+
+### Beginner — Draw the clock
+
+Imagine you keep a notebook page for every ten-minute period. The page for 10:00–10:10 has a count of 2. A delayed 10:02 event arrives at 10:25. If that page is still retained, its count can become 3. But you cannot keep every page forever.
+
+A watermark helps decide when old pages (state) can be finalized or removed for supported operations.
+
+| Event time | Arrival time | Meaning |
+|---|---|---|
+| 10:02 | 10:03 | On-time example |
+| 10:05 | 10:25 | Delayed event |
+
+The watermark is derived from observed event times and the configured delay, not simply arrival time minus delay. For example, max observed event time 10:40 minus 20 minutes gives an illustrative watermark of 10:20. A 10:00–10:10 window may then be eligible for finalization. Actual processing/eviction can lag and depends on the operation. Events beyond the delay may or may not be processed.
+
+**Remember:** no streaming watermark is required merely to read newly arrived files.
+
 
 ### A. Beginner — A late transaction
 
@@ -485,6 +774,11 @@ Self-check: Does a 20-minute watermark mean the job runs every 20 minutes? No. T
 
 ## 18. Stateful versus stateless transformations
 
+### Beginner — Why does Spark remember anything?
+
+Filter: E1 is SUCCESS, keep it; E2 is FAILED, drop it. No previous event is needed. Count per customer: after E1, C1=1; after E3 for C1, C1=2. To continue the running count, the query needs the previous count. That remembered intermediate information is state. It differs from the business table and from source progress.
+
+
 Filtering SUCCESS records can process each row independently: stateless. Counting customers over a moving window needs remembered information: stateful.
 
 | Operation | State typically required? |
@@ -500,6 +794,16 @@ State is information retained across micro-batches. It is distinct from durable 
 If a query groups by an unbounded key or retains state forever, memory/disk and recovery cost can grow. Use an appropriate supported state retention strategy. Inspect state metrics and query progress rather than assuming more workers fixes everything.
 
 ## 19. Streaming deduplication
+
+### Beginner — Duplicate file versus duplicate record
+
+| File | Contents | Auto Loader sees |
+|---|---|---|
+| B002.json | E6 | New file |
+| B002_retry.json | E6 | Another new file |
+
+Both files can be read. If the business requires only one E6, event-level deduplication is necessary. A bounded watermark-based deduplication remembers IDs within its supported state horizon; a durable event ledger or sequence-aware state is needed for longer replay requirements.
+
 
 ### A. Beginner — A duplicate can arrive later
 
@@ -528,6 +832,33 @@ For long replay horizons, maintain durable event identity or sequence-aware targ
 
 ## 20. foreachBatch — Why do we need it?
 
+### Level A — Start with a function you already know
+
+```python
+def transform(df):
+    return df.filter("op = 'I'")
+```
+
+This function receives an ordinary bounded DataFrame and returns another DataFrame. In foreachBatch we use a similar function, but Spark calls it for each micro-batch and supplies a second argument batch_id.
+
+| Invocation | batch_df contains | batch_id (illustrative) |
+|---|---|---|
+| First | E1 E2 E3 | 0 |
+| Second | E4 E5 E6 | 1 |
+
+### Level B — Read each method
+
+- readStream.table: incrementally read append-only Bronze.
+- writeStream: define how to process the incremental results.
+- foreachBatch(process_batch): call the named function on each group of new records.
+- checkpointLocation: save this Bronze-to-Silver query's progress separately from Auto Loader.
+- trigger(availableNow=True): process available input and terminate.
+- start(): start the streaming query.
+- awaitTermination(): wait for it to finish or surface failure.
+
+The following example only shows a small sample. It does not write Silver. Use a disposable demonstration checkpoint, not the real Silver checkpoint, because a successful sample-only run can advance its own progress without writing business results.
+
+
 ### A. Beginner — A stream arrives, MERGE expects a bounded source
 
 We want to apply each new group of Bronze events to a Silver Delta table. Instead of writing a continuous stream blindly to Silver, process each micro-batch as a bounded DataFrame and execute the business transformation.
@@ -545,6 +876,7 @@ foreachBatch calls your function with a DataFrame and batch ID for each micro-ba
 ### B. Implementation — First understand the function
 
 ```python
+# Define demo_checkpoint as a fresh authorized durable path first.
 def process_batch(batch_df, batch_id):
     if batch_df.isEmpty():
         return
@@ -555,20 +887,32 @@ q = (
     spark.readStream.table(bronze_table)
     .writeStream
     .foreachBatch(process_batch)
-    .option("checkpointLocation", silver_checkpoint)
+    .option("checkpointLocation", demo_checkpoint)
     .trigger(availableNow=True)
     .start()
 )
 q.awaitTermination()
 ```
 
-The example prints a small synthetic sample and does not persist Silver. Some execution environments route logs differently. The complete banking implementation is section 34. silver_checkpoint must be defined as a separate durable path.
+The example prints a small synthetic sample and does not persist Silver. Some execution environments route logs differently. The complete banking implementation is section 34. Use a separate disposable demo_checkpoint path for the sample-only query; do not share the production Silver checkpoint.
 
 ### C. Production
 
 foreachBatch provides at-least-once execution semantics for custom writes. A retry can run the same micro-batch again. Make the writes idempotent. Fully consume batches when required by upstream stateful operators. Propagate errors rather than swallowing them and advancing progress. Handle empty batches.
 
 ## 21. Exactly-once — What it does and does not mean
+
+### Beginner — The two different successes
+
+Imagine the MERGE commits at 10:01. At 10:02 the driver crashes before the stream records completion. The next attempt can receive the same micro-batch again. The fact that Delta MERGE is atomic does not automatically prevent a retry from applying a business change twice.
+
+| Writer | First attempt | Retry | Outcome |
+|---|---|---|---|
+| Blind append | Insert E4 | Insert E4 again | Duplicate |
+| Sequence-aware MERGE | Set 102 to 250, seq 2 | Same seq not newer | No extra business effect |
+
+Exactly-once claims must identify what is guaranteed: native sink transaction handling versus custom business effects.
+
 
 Imagine Silver MERGE succeeds but the driver crashes before streaming progress is committed.
 
@@ -593,6 +937,19 @@ A supported native Delta streaming sink and compatible checkpoint can provide ex
 External API calls, audit writes and multiple table writes inside foreachBatch are not automatically one transaction. Use replay-safe designs and defined commit boundaries. Do not call a pipeline exactly-once simply because it uses Delta.
 
 ## 22. Kafka and Azure Event Hubs
+
+### Beginner — A message queue analogy
+
+Instead of delivering a daily envelope of transactions, a producer sends one message per event to a broker. A topic is a named stream. Partitions are separate ordered lanes. An offset is a position in a lane.
+
+| Partition | Offset | Message |
+|---|---:|---|
+| 0 | 0 | E1 |
+| 0 | 1 | E2 |
+| 1 | 0 | E3 |
+
+Offset 1 in partition 0 is not comparable as a global source sequence with offset 0 in partition 1. Use source ordering metadata for CDC. This section is optional until you understand file ingestion.
+
 
 ### A. Beginner — Files versus messages
 
@@ -648,6 +1005,13 @@ Monitor source lag, throughput, retention horizon and checkpoint health. If sour
 
 ## 23. Why declarative pipelines?
 
+### Beginner — Compare two ways to build the same pipeline
+
+Imperative notebook code tells the system each action: read files, write Bronze, call Silver MERGE, write Gold. A declarative pipeline defines what Bronze, Silver and Gold should contain and their dependencies. The managed service coordinates supported refresh and incremental execution.
+
+Jobs can run either notebooks or a declarative pipeline. They are not interchangeable concepts. Learn ordinary Jobs first if the declarative vocabulary is confusing.
+
+
 ### A. Beginner — Describe what you want
 
 Imperative code says: read A, run B, write C, schedule D, recover failures. Declarative pipeline code defines datasets and their relationships; the pipeline service manages supported execution and dependencies.
@@ -664,6 +1028,11 @@ flowchart LR
 A declarative pipeline does not eliminate the need for correct keys, business rules, schemas, ordering or data quality. It manages supported execution mechanics.
 
 ## 24. Streaming tables versus materialized views
+
+### Beginner — A concrete example
+
+Bronze has E1=100 and E2=200. Then E3=300 arrives. A streaming table can ingest E3 incrementally. A materialized view defined as SUM(amount) can refresh its stored result from 300 to 600. An ordinary view stores the query definition instead of persisting that query result itself. Actual incremental refresh support depends on the query and platform.
+
 
 ### Beginner — Two different output requirements
 
@@ -701,6 +1070,11 @@ The summary counts raw events, not current active transaction totals. A CDC-awar
 
 ## 25. Expectations — Data quality rules
 
+### Beginner — Translate an expectation into ordinary SQL
+
+A rule such as transaction_id IS NOT NULL is familiar from validation in Day 2. Expectations attach supported actions to such rules: retain and measure violations, drop violations, or fail the relevant update. The rules themselves do not fix invalid data. If you need the rejected rows later, build an explicit quarantine path.
+
+
 ### A. Beginner — Choose what happens to an invalid row
 
 | Incoming amount | Rule: amount is numeric and nonnegative for this toy model | Decision |
@@ -735,6 +1109,20 @@ This rule only checks the key; it is not complete banking validation. Dropping a
 Do not use a drop rule when rejected records must be reviewed or when business policy allows zero data loss. Monitor expectations, reconcile counts and alert responsible owners. Use supported event logs/metrics for investigation.
 
 ## 26. Declarative CDC — AUTO CDC
+
+### Beginner — Connect AUTO CDC to Day 2
+
+Remember our MERGE: match transaction_id, compare seq, delete when op=D, otherwise insert/update. AUTO CDC expresses these requirements as configuration in a supported declarative pipeline.
+
+| Day 2 manual logic | Declarative instruction |
+|---|---|
+| Match business key | KEYS |
+| Compare source order | SEQUENCE BY |
+| Detect delete event | APPLY AS DELETE WHEN |
+| Latest state or history | STORED AS SCD TYPE 1 or 2 |
+
+For Monday 103 insert seq1 and Tuesday delete seq2, the intended current-state result excludes 103. The managed feature handles supported ordering and deletion semantics; you still must provide the correct source contract. Read this after the manual MERGE pattern.
+
 
 ### A. Beginner — Why not write every MERGE manually?
 
@@ -775,6 +1163,13 @@ Self-check: Does AUTO CDC infer the correct business key for you? No.
 
 ## 27. Databricks Jobs and tasks
 
+### Beginner — ADF analogy
+
+You previously used ADF Copy → Notebook → Validation dependencies. In Databricks Jobs, a task is one unit of work and a dependency says which tasks must complete before the next task can run. A notebook by itself is code; a job is the scheduled/orchestrated execution definition.
+
+Start with two tasks, Bronze then Silver. Add Gold and validation after the first dependency works.
+
+
 ### A. Beginner — A notebook is not a schedule
 
 The Bronze notebook can run manually. The production requirement is to run Bronze first, then Silver, then Gold, then validate every night. A Databricks Job (Lakeflow Jobs) defines automated work and its tasks.
@@ -806,6 +1201,18 @@ Do not assume the job succeeded simply because Bronze succeeded. Validate requir
 
 ## 28. Job parameters, task values and branching
 
+### Beginner — Follow the value through each screen
+
+| Place | Example |
+|---|---|
+| Job task key | bronze |
+| Inside Bronze notebook | set task value accepted_count = 3 |
+| Silver task parameter value | reference Bronze task's accepted_count |
+| Inside Silver notebook | read the corresponding widget |
+
+The value 3 is metadata, not the three transaction rows. The actual records are stored in Bronze. For a scheduled Auto Loader run, batch_id is often audit metadata rather than a file-selection filter: the checkpoint determines newly available input. Do not assume passing B002 restricts a stream to that file.
+
+
 ### A. Beginner — Follow a batch ID
 
 The job receives batch_id=B002. Bronze uses it to select the intended input; Silver uses it for audit or bounded processing; Gold publishes the appropriate result.
@@ -835,6 +1242,11 @@ Task values are not a durable data transport for large DataFrames. Persist actua
 
 ## 29. Schedules, retries and repair runs
 
+### Beginner — Retry versus repair
+
+Retry means attempt the failing work again under its retry policy. Repair means rerun eligible tasks of a prior job run, often starting from failed tasks and affected dependencies. Neither reverses committed Delta writes. If Gold failed after Silver succeeded, inspect whether Silver is already correct before reprocessing it.
+
+
 ### Beginner — Failure is not always a reason to rerun everything
 
 | Task | First run |
@@ -853,6 +1265,11 @@ Schedules require an explicit timezone and consideration of daylight-saving beha
 A retry may execute a task after its output committed. Use the same logical batch identifier and idempotent writes. Record attempt IDs separately. Confirm repair run parameters, deployed code version, dependency state and source/target freshness.
 
 ## 30. ADF and Databricks integration
+
+### Beginner — Decide who owns the schedule
+
+If ADF handles SQL extraction and ADLS landing, it can invoke Databricks after the files are safely published. Alternatively, Databricks ingestion may run on its own schedule with an explicit completed-file contract. Do not accidentally run two competing schedules against the same target/checkpoint. The ADF Notebook Activity and Databricks Job invocation are distinct integration patterns.
+
 
 ### A. Beginner — Who starts what?
 
@@ -892,6 +1309,16 @@ Separate extraction and downstream checkpoints when durable replayable landing p
 
 ## 31. Historical backfills
 
+### Beginner — Two kinds of old data
+
+| Arrival | Business date | Source sequence | Meaning |
+|---|---|---|---|
+| July | January | 100 | Potentially new correction |
+| July | January | 5 | Potentially stale replay |
+
+A backfill is a controlled historical run. Business date alone does not determine whether the event is newer. Do not reset the live checkpoint to force a backfill without a recovery plan.
+
+
 ### A. Beginner — A January correction arrives in July
 
 A backfill is controlled processing of older or missing data. It may contain genuinely new corrections to old business dates or replayed old events.
@@ -907,6 +1334,11 @@ Use explicit batch/date parameters, isolated input paths or a defined source ran
 For current-state full-image CDC, sequence-aware MERGE can ignore stale events and apply valid newer corrections. For SCD2, historical intervals may need splitting/rebuilding. Recompute affected Gold data. Coordinate overlapping writers and preserve live checkpoint ownership.
 
 ## 32. Checkpoint recovery
+
+### Beginner — Choose the recovery based on what failed
+
+If compute crashed but durable progress remains, restart compatibly. If a checkpoint was deleted, the new query cannot automatically know the previous progress. Inspect the last verified output and retained source before choosing a replay. The checkpoint and the target must be reconciled together.
+
 
 ### Beginner — Three different failures
 
@@ -946,6 +1378,24 @@ CREATE VOLUME IF NOT EXISTS training.banking.state;
 Use a fresh lab namespace or unique paths and table names for a new first run. Do not reuse old checkpoints. The examples below assume training.banking.
 
 ## 34. Guided project — Two files, two checkpoints, three layers
+
+### Start with only Bronze — do not run the whole project at once
+
+This project is divided into independent learning milestones.
+
+| Milestone | Steps | What you must see before continuing |
+|---|---|---|
+| 1 | A–C | B001 creates exactly 3 Bronze rows |
+| 2 | D–F | Silver has 3 active keys, no tombstones |
+| 3 | G | Gold totals 600 |
+| 4 | H | Second file changes Gold to 850 |
+| 5 | I–J | Same-file rerun adds nothing; renamed old file adds raw events but not stale Silver state |
+| 6 | K | Tasks execute in the intended order |
+
+If the Bronze exercise is blocked by workspace permissions or feature availability, stop there and practice Day 2 bounded MERGE separately. Do not attempt to fix an unsupported environment by deleting checkpoints or bypassing controls.
+
+Before the larger Silver function, trace the second file manually: E4 updates 102 from 200 to 250; E5 marks 103 deleted; E6 inserts 104=500. Silver active total becomes 100+250+500=850. The function below implements the same logic with validation and deduplication.
+
 
 ### Step A — Create the initial synthetic file
 
